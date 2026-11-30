@@ -1,6 +1,7 @@
 import type { Title, MediaType, Profile, EpisodeAirDate } from '../shared/types.js';
 import { feedPreferences, platformPriority, LANGUAGES, GENRES } from '../shared/preferences.js';
 import { TtlCache } from '../shared/cache.js';
+import { withPriority } from '../shared/performance.js';
 import { TmdbClient, UpstreamUnavailable } from './tmdb.js';
 import type { TvdbClient } from './tvdb.js';
 import { showCountries } from '../recommendation/views.js';
@@ -244,7 +245,8 @@ export class LiveLibrary implements LibrarySource {
     if (!task) {
       if (usable && this.refreshing >= MAX_BACKGROUND_REFRESHES) return usable.batch;
       if (usable) this.refreshing++;
-      task = this.load(profile, type, pool, filters, round).then(async batch => {
+      const load = () => this.load(profile, type, pool, filters, round);
+      task = (usable ? withPriority('background', load) : load()).then(async batch => {
         const refreshedAt = this.now().getTime();
         const snapshot = { batch: { ...batch, revision: String(refreshedAt) }, refreshedAt };
         this.rows.set(key, snapshot);
