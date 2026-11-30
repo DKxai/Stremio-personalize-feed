@@ -250,6 +250,7 @@ test('optional hub exposes only configured channel groups and authenticated play
 
 test('performance dashboard is authenticated and exposes aggregate diagnostics without credentials',async()=>{
   assert.equal((await app.inject('/api/performance')).statusCode,401);
+  assert.equal((await app.inject(catalog())).statusCode,200);
   const response=await app.inject({url:'/api/performance',headers:authorization()});
   assert.equal(response.statusCode,200);
   const data=response.json();assert.equal(data.build,'personal-hub-home-v1');assert(data.memory.rssMb>0);

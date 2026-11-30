@@ -69,7 +69,7 @@ export async function buildServer(db: PrismaClient, config: Config, metadata: Me
   const library = libraryOverride || (tmdb
     ? new LiveLibrary(tmdb, store, undefined, config.tvdbKey ? new TvdbClient(config.tvdbKey, config.tvdbPin) : undefined)
     : config.demoMode ? new FixtureLibrary() : new UnconfiguredLibrary());
-  const feed = new FeedService(library, new CommunitySignals(db), Date.now, store, metrics);
+  const feed = new FeedService(library, new CommunitySignals(db), Date.now, store, metrics, Boolean(tmdb && config.homeWarm!==false));
   const warmer=new HomeWarmer(feed,id=>profiles.findById(id),metadata,metrics,config.hubProfileId,Boolean(tmdb && config.homeWarm!==false));
   const streams = new StreamBridge(config.streamManifest, config.streamTimeoutMs, fetch, metrics);
   const channels = config.channels ?? [];

@@ -51,6 +51,8 @@ interface DiscoveryList {
   lastPageAt?: number;
   firstCount?: number;
   persisted?: boolean;
+  // A visible page is frozen at its original length even when lookahead extends the cursor.
+  delivered?: Map<number,number>;
 }
 
 export class FeedService {
@@ -63,10 +65,40 @@ export class FeedService {
   private readonly home?: HomeSnapshots;
   private readonly restoring = new Map<string,Promise<DiscoveryList>>();
   private readonly seedCache = new TtlCache<Title>(600,300_000);
-  constructor(readonly library: LibrarySource, private readonly community?: CommunitySignals, private readonly now: () => number = Date.now, store?: SnapshotStore, private readonly metrics = new PerformanceMetrics()) {
+  private lookahead?: Promise<void>;
+  private lookaheadTimer?: ReturnType<typeof setTimeout>;
+  private closed=false;
+  private focus?: {key:string;state:DiscoveryList;target:number;load:()=>Promise<void>};
+  constructor(readonly library: LibrarySource, private readonly community?: CommunitySignals, private readonly now: () => number = Date.now, store?: SnapshotStore, private readonly metrics = new PerformanceMetrics(), private readonly scrollPrefetch=false) {
     if(store && library.mode === 'tmdb') this.home = new HomeSnapshots(store,metrics,now);
   }
-  async close() { await this.home?.close(); }
+  async close() {
+    this.closed=true;if(this.lookaheadTimer)clearTimeout(this.lookaheadTimer);
+    await this.lookahead;await this.home?.close();
+  }
+  private queueLookahead(key:string,state:DiscoveryList,target:number,load:()=>Promise<void>) {
+    if(this.closed || !this.scrollPrefetch || this.library.mode!=='tmdb' || state.finished || state.titles.length>=target || target>1000) return;
+    this.focus={key,state,target,load};
+    if(this.lookahead || this.lookaheadTimer) return;
+    this.lookaheadTimer=setTimeout(()=>{
+      this.lookaheadTimer=undefined;
+      const focus=this.focus;this.focus=undefined;
+      if(!focus || this.closed || this.discovery.get(focus.key)!==focus.state) return;
+      this.lookahead=withScope(new PriorityScope('background'),async()=>{
+        const start=performance.now();let failed=false;
+        try {
+          for(let i=0;i<2 && !this.closed && !this.focus && !focus.state.finished && focus.state.titles.length<focus.target;i++) await focus.load();
+          this.metrics.increment('discover.prefetch');
+        } catch {failed=true;}
+        finally {this.metrics.record('discover.prefetch',performance.now()-start,failed);}
+      }).finally(()=>{
+        this.lookahead=undefined;
+        const next=this.focus;this.focus=undefined;
+        if(next)this.queueLookahead(next.key,next.state,next.target,next.load);
+      });
+    },150);
+    this.lookaheadTimer.unref();
+  }
   async warm(profile:Profile,type:MediaType,catalog:CatalogId) {
     if(!this.home) return undefined;
     const identity={profile,type,catalog}; const key=homeKey(identity,this.now());
@@ -143,7 +175,7 @@ export class FeedService {
     return task;
   }
 
-  private async paginate(key: string, skip: number, size: number, load: (state: DiscoveryList) => Promise<DiscoverBatch>, home = false, rotate = false, identity?: HomeIdentity) {
+  private async paginate(key: string, skip: number, size: number, load: (state: DiscoveryList) => Promise<DiscoverBatch>, home = false, rotate = false, identity?: HomeIdentity, explicitDiscover=false) {
     let list = this.discovery.get(key);
     if (!list) {
       list = identity && this.home ? await this.restore(key,identity) : this.newList();
@@ -160,6 +192,9 @@ export class FeedService {
     }
     const state = list;
     if(skip>0) state.lastPageAt=now;
+    const foreground=currentPriority()!=='background';
+    const fastScroll=this.scrollPrefetch && this.library.mode==='tmdb' && foreground && (explicitDiscover || skip>0);
+    const receivedAt=performance.now();
     const extend = async (target:DiscoveryList) => {
       const { titles: batch, more } = await load(target);
       for (const title of batch) {
@@ -185,19 +220,32 @@ export class FeedService {
     };
     // Bound upstream work for stale offsets and exceptionally sparse filters.
     // Progress survives retries, including a failure while fetching a later batch.
-    let budget = home && skip === 0 ? 4 : 16;
-    const required = home && skip === 0 ? 1 : skip + size;
-    while (!state.finished && state.titles.length < required) {
-      if (--budget < 0) {
-        if (state.titles.length > skip) break;
-        throw new UpstreamUnavailable('Đang chuẩn bị thêm kết quả. Hãy thử lại.');
-      }
+    const extendShared=async()=>{
       if(state.loading) state.loadingScope?.promote(currentPriority());
       else {
         const scope=new PriorityScope(currentPriority());state.loadingScope=scope;
         state.loading=withScope(scope,()=>extend(state)).finally(()=>{state.loading=undefined;state.loadingScope=undefined;});
       }
       await state.loading;
+    };
+    let budget = home && skip === 0 ? 4 : 16;
+    const delivered=state.delivered?.get(skip);
+    const required = delivered!==undefined ? skip+delivered : home && skip === 0 ? 1 : skip + size;
+    if(fastScroll && state.titles.length>skip && state.titles.length>=required) this.metrics.increment('discover.buffer_hit');
+    else if(fastScroll && state.titles.length<=skip) this.metrics.increment('discover.buffer_miss');
+    while (!state.finished && state.titles.length < required) {
+      // Stremio uses the number of returned items as the next skip. Return a useful
+      // partial page instead of waiting on sparse filters; never return a false empty page.
+      const available=state.titles.length-skip;
+      if(fastScroll && available>0 && (available>=12 || performance.now()-receivedAt>=1200)) break;
+      if (--budget < 0) {
+        if (state.titles.length > skip) break;
+        throw new UpstreamUnavailable('Đang chuẩn bị thêm kết quả. Hãy thử lại.');
+      }
+      try {await extendShared();} catch(error) {
+        if(fastScroll && state.titles.length>skip && error instanceof UpstreamUnavailable) break;
+        throw error;
+      }
     }
     if(materialized && identity && skip===0 && !state.loading && state.nextPage>0) {
       if(!state.persisted) {
@@ -210,8 +258,16 @@ export class FeedService {
         this.metrics.increment('home.stale_hit'); materialized.stage(identity,build);
       } else this.metrics.increment('home.ready_hit');
     }
-    const limit=skip===0 && state.firstCount!==undefined ? state.firstCount : size;
-    const output=(titles:Title[])=>{ if(materialized && identity && skip===0) materialized.observe(identity,titles); return titles; };
+    const limit=delivered ?? (skip===0 && state.firstCount!==undefined ? state.firstCount : size);
+    const output=(titles:Title[])=>{
+      if(materialized && identity && skip===0) materialized.observe(identity,titles);
+      if(fastScroll && titles.length) {
+        state.delivered??=new Map();state.delivered.set(skip,titles.length);
+        if(state.delivered.size>80)state.delivered.delete(state.delivered.keys().next().value!);
+        this.queueLookahead(key,state,skip+titles.length+size,extendShared);
+      }
+      return titles;
+    };
     if (rotate && skip < 18 && state.titles.length) {
       const now = this.now();
       state.preview ??= { count: Math.min(18, state.titles.length), turn: Math.floor(now / 60_000) + Math.floor(now / 86_400_000), refreshedAt: now };
@@ -240,7 +296,7 @@ export class FeedService {
         if (this.library.searchPage) return this.library.searchPage(term, region, type, page);
         const titles = await this.library.search(term, region, type, page);
         return { titles, more: titles.length >= 20 };
-      });
+      },false,false,undefined,true);
     }
     const view = selectCatalog(profile, catalog, type, query.genre);
     const id = view.id;
@@ -286,6 +342,6 @@ export class FeedService {
         type, id, candidates, signals.seeds, 'discover/' + state.revision + '/' + page,
         signals.community, state.titles.slice(-4));
       return { titles, more: source.more };
-    }, !query.genre, !query.genre && rotatingHomeRows.has(id), identity);
+    }, !query.genre, !query.genre && rotatingHomeRows.has(id), identity, Boolean(query.genre) || !catalogViews(profile).some(v=>v.id===catalog && v.type===type && v.home));
   }
 }

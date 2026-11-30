@@ -91,3 +91,25 @@ test('warmer prefetches at most two metadata entries per recommended row and rec
   await warmer.tick();assert.equal(lookups,2);assert.equal(pre,4);
   await warmer.close();await warmer.tick();assert.equal(pre,4);
 });
+
+test('Discover returns a useful partial page, prepares next page and preserves retry offsets',async()=>{
+  let calls=0;
+  const source:LibrarySource={...makeSource(()=>{}),async discoverPage(_p,_t,_c,page){
+    calls++;
+    return {titles:titles.slice((page-1)*16,page*16),more:page<3};
+  }};
+  const service=new FeedService(source,undefined,Date.now,undefined,new PerformanceMetrics(),true);
+  try {
+    const request=(skip:number)=>service.page(profile,'movie','animation',{skip,genre:'Tất cả'});
+    // Use animation rows with the genre metadata expected by the engine.
+    for(const t of titles) t.genres=['Animation'];
+    const first=await request(0);
+    assert.equal(first.length,16);assert.equal(calls,1);
+    for(let i=0;i<100 && calls<3;i++)await new Promise(r=>setTimeout(r,10));
+    assert.equal(calls,3);
+    assert.deepEqual(await request(0),first);
+    const next=await request(first.length);assert.equal(next.length,24);
+    assert.equal(new Set([...first,...next].map(t=>t.id)).size,40);
+    assert.deepEqual(await request(40),[]);
+  } finally {await service.close();for(const t of titles)t.genres=['Drama'];}
+});
