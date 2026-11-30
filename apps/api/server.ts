@@ -77,7 +77,11 @@ export async function buildServer(db: PrismaClient, config: Config, metadata: Me
     if (streams.enabled) resources.push({ name: 'stream', types: ['movie', 'series'], idPrefixes: ['tt'] });
     if (channels.length) {
       (manifest.types as string[]).push('tv');
-      resources.push({ name: 'meta', types: ['tv'], idPrefixes: ['pf-tv-'] }, { name: 'stream', types: ['tv'], idPrefixes: ['pf-tv-'] });
+      for (const name of ['meta', 'stream']) {
+        const resource = resources.find(r => typeof r !== 'string' && r.name === name);
+        if (resource && typeof resource !== 'string') { resource.types.push('tv'); resource.idPrefixes.push('pf-tv-'); }
+        else resources.push({ name, types: ['tv'], idPrefixes: ['pf-tv-'] });
+      }
       for (const [group, name] of [['f1', 'F1 · Kênh chính thức'], ['live', 'Live TV']]) {
         if (channels.some(channel => channel.group === group)) catalogs.push({ type: 'tv', id: 'pf-' + group, name, extra: [{ name: 'skip', isRequired: false }] });
       }

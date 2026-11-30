@@ -1,0 +1,38 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { LiveLibrary } from '../packages/metadata/live-library.js';
+import { TmdbClient } from '../packages/metadata/tmdb.js';
+import { FeedService } from '../apps/api/services/feed.js';
+import { catalogViews } from '../packages/recommendation/views.js';
+import type { Profile } from '../packages/shared/types.js';
+
+const profile: Profile = { id:'perf', version:1, genres:['Drama'], favorites:[], likes:[], dislikes:[], watched:[] };
+test('first Home hydrates at most 16 details and scroll can access the remaining first-round titles', async () => {
+  let details = 0;
+  const library = new LiveLibrary(new TmdbClient({ token:'test' }, undefined, async input => {
+    const url = new URL(String(input));
+    if (url.pathname.includes('/discover/')) {
+      const offset = (Number(url.searchParams.get('page') ?? 1) - 1) * 20;
+      return Response.json({ total_pages: 3, results: Array.from({ length:20 }, (_, i) => ({id: offset+i+1})) });
+    }
+    const id = Number(url.pathname.split('/').at(-1));
+    details++;
+    return Response.json({title:'Film '+id,release_date:'2026-01-01',external_ids:{imdb_id:'tt'+(1000000+id)},genres:[{id:18}],vote_count:100,vote_average:8,origin_country:['KR'],original_language:'ko'});
+  }));
+  const feed = new FeedService(library);
+  const [first,duplicate] = await Promise.all([feed.page(profile,'movie','recommended',{skip:0}),feed.page(profile,'movie','recommended',{skip:0})]);
+  assert.equal(first.length,16);
+  assert.deepEqual(first,duplicate);
+  assert.equal(details,16);
+  const next = await feed.page(profile,'movie','recommended',{skip:first.length});
+  assert(next.length > 0);
+  assert.equal(new Set([...first,...next].map(t=>t.id)).size,first.length+next.length);
+});
+test('compact Home moves extra shelves into Discover and Gameshow is opt-in', () => {
+  const normal = catalogViews();
+  const compact = catalogViews({homeExtras:['compact-home','gameshow-home'],preferredLanguages:['ko','ja']});
+  assert(compact.filter(v=>v.home).length < normal.filter(v=>v.home).length);
+  assert(compact.find(v=>v.id==='gameshow')?.home);
+  assert.equal(compact.find(v=>v.id==='lang-en')?.home,false);
+  assert(compact.find(v=>v.id==='anime-episodes')?.home);
+});

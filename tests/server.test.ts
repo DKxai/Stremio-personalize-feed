@@ -226,3 +226,21 @@ test('repeated parallel Home loads behind one IP have their own catalog budget',
     assert.equal((await isolated.inject('/health')).statusCode, 200);
   } finally { await isolated.close(); }
 });
+
+test('optional hub exposes only configured channel groups and authenticated playback', async () => {
+  const channel = { id: 'pf-tv-official', name: 'Official test', group: 'f1' as const, url: 'https://example.com/live.m3u8' };
+  const hub = await buildServer(db, { ...config, channels: [channel] });
+  try {
+    const manifest = (await hub.inject('/' + token + '/manifest.json')).json();
+    assert(manifest.types.includes('tv'));
+    assert(manifest.catalogs.some((c: { id: string }) => c.id === 'pf-f1'));
+    assert(!manifest.catalogs.some((c: { id: string }) => c.id === 'pf-live'));
+    const tv = '/' + token;
+    assert.equal((await hub.inject(tv + '/catalog/tv/pf-f1.json')).json().metas[0].id, channel.id);
+    assert.equal((await hub.inject(tv + '/meta/tv/' + channel.id + '.json')).json().meta.name, channel.name);
+    assert.equal((await hub.inject(tv + '/stream/tv/' + channel.id + '.json')).json().streams[0].url, channel.url);
+    assert.equal((await hub.inject('/' + 'x'.repeat(43) + '/stream/tv/' + channel.id + '.json')).statusCode, 401);
+    assert.equal((await hub.inject('/api/hub')).statusCode, 401);
+    assert.equal((await hub.inject({ url: '/api/hub', headers: authorization() })).json().f1Count, 1);
+  } finally { await hub.close(); }
+});

@@ -47,7 +47,7 @@ interface DiscoveryList {
 }
 
 export class FeedService {
-  private readonly discovery = new TtlCache<DiscoveryList>(64, 10 * 60_000);
+  private readonly discovery = new TtlCache<DiscoveryList>(64, 30 * 60_000);
   private revision = 0;
   private readonly engine = new RecommendationEngine();
   private readonly signals = new TtlCache<ProfileSignals>(100, 300_000);
@@ -181,7 +181,7 @@ export class FeedService {
     const eligible = (title: Title) => (!['tv-shows','gameshow'].includes(id) || title.originCountries?.some(code =>
       view.country ? code === view.country : ['GB', 'JP', 'KR', 'CN'].includes(code))) && (!theme || [...title.genres, ...title.keywords].some(value => theme.test(value)))
       && (!window || inReleaseWindow(latestRelease(title, today), ...window, today));
-    const quick = Boolean(this.library.homeCandidates && !query.genre && !['tv-shows', 'gameshow', 'animation', 'because'].includes(id));
+    const quick = Boolean(this.library.homeCandidates && !query.genre && ['recommended', 'anime', 'gems', 'lang-ko', 'lang-en', 'lang-ja', 'lang-zh', 'korean', 'japanese', 'chinese'].includes(id));
     return this.paginate(key, query.skip, DISCOVERY_PAGE_SIZE, async state => {
       if (quick && state.nextPage === 0) {
         const [batch, signals] = await Promise.all([

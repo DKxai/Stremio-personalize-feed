@@ -185,6 +185,7 @@ function navigate(page, push=true) {
     if(button.dataset.nav===page) button.setAttribute('aria-current','page');else button.removeAttribute('aria-current');
   }
   if(page!=='preview') {previewController?.abort();previewVersion++;}
+  $('save').hidden=!['preferences','genres','library','sync'].includes(page);
   if(push) {const url=new URL(location.href);url.searchParams.set('page',page);history.replaceState(null,'',url);}
   if(page==='preview' && !previewLoaded && library) void preview();
 }
@@ -203,7 +204,7 @@ navigate('preferences',false);
     choices('platforms',library.platforms,library.defaults.platforms);choices('origins',library.origins.map(id=>({id,name:origins[id]})),library.defaults.preferredOrigins);
     choices('genres',library.genres.map(id=>({id,name:id})));
     choices('languages',library.languages,library.defaults.preferredLanguages);
-    choices('home-extras',[{id:'regional-movies',name:'Phim lẻ theo ngôn ngữ'},{id:'because',name:'Vì bạn đã xem'}],library.defaults.homeExtras);
+    choices('home-extras',[{id:'regional-movies',name:'Phim lẻ theo ngôn ngữ'},{id:'because',name:'Vì bạn đã xem'},{id:'compact-home',name:'Home gọn · giảm số hàng tải đồng thời'},{id:'gameshow-home',name:'Ghim Gameshow lên Home'}],library.defaults.homeExtras);
     refreshCatalogs();
     renderFavorites(library.titles);$('invitation-section').hidden=!library.invitationRequired;
     if(token) {
