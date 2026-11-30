@@ -231,9 +231,10 @@ export class LiveLibrary implements LibrarySource {
     const usesPlatforms = catalog === 'trending' || catalog === 'recent' || catalog.startsWith('new');
     const usesGenres = ['recommended', 'because', 'genres', 'top', 'gems'].includes(catalog) && !filters.genre;
     const key = SNAPSHOT_PREFIX + JSON.stringify([
-      type, pool, round, sliceOffset??null, prefs.region, usesPlatforms ? [...prefs.platforms].sort() : [],
+      type, pool, round, prefs.region, usesPlatforms ? [...prefs.platforms].sort() : [],
       usesGenres ? [...profile.genres].sort() : [], filters.genre,
       usesOrigins ? origins : [], usesLanguages ? [...prefs.preferredLanguages].sort() : [],
+      ...(sliceOffset===undefined?[]:['slice',sliceOffset]),
     ]);
     let cached = this.rows.get(key);
     if (!cached && this.store) {

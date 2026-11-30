@@ -69,6 +69,7 @@ export class FeedService {
   private lookahead?: Promise<void>;
   private lookaheadTimer?: ReturnType<typeof setTimeout>;
   private closed=false;
+  private implicitLookaheadAt=0;
   private focus?: {key:string;state:DiscoveryList;target:number;load:()=>Promise<void>};
   constructor(readonly library: LibrarySource, private readonly community?: CommunitySignals, private readonly now: () => number = Date.now, store?: SnapshotStore, private readonly metrics = new PerformanceMetrics(), private readonly scrollPrefetch=false) {
     if(store && library.mode === 'tmdb') this.home = new HomeSnapshots(store,metrics,now);
@@ -267,6 +268,11 @@ export class FeedService {
         state.delivered??=new Map();state.delivered.set(skip,titles.length);
         if(state.delivered.size>80)state.delivered.delete(state.delivered.keys().next().value!);
         this.queueLookahead(key,state,skip+titles.length+size,extendShared);
+      } else if(foreground && this.scrollPrefetch && identity && skip===0 && titles.length && !state.finished && !this.lookahead && !this.focus && !this.lookaheadTimer && Date.now()-this.implicitLookaheadAt>=20_000) {
+        // Unfiltered Discover and Home share the same Stremio request shape. Allow
+        // one speculative next batch, not one per row in a Home burst.
+        this.implicitLookaheadAt=Date.now();
+        this.queueLookahead(key,state,titles.length+size,extendShared);
       }
       return titles;
     };
