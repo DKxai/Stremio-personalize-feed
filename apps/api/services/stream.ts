@@ -50,7 +50,7 @@ export class StreamBridge {
     this.active++;
     const task = (async () => {
       const start=performance.now(); const signal=AbortSignal.timeout(this.timeout.budget(type));
-      let outcome:'success'|'timeout'|'error'='error';
+      let outcome:'success'|'timeout'|'error'='error';let validResponse=false;
       try {
         const url = new URL('stream/' + type + '/' + encodeURIComponent(id) + '.json', this.base);
         const response = await this.fetcher(url, { signal, redirect: 'error', headers: { accept: 'application/json' } });
@@ -72,11 +72,12 @@ export class StreamBridge {
         const data = JSON.parse(Buffer.concat(chunks).toString('utf8'));
         if (!Array.isArray(data.streams)) return [];
         const streams = data.streams.filter((stream: unknown) => stream && typeof stream === 'object' && !Array.isArray(stream)).slice(0, 150) as Stream[];
+        validResponse=true;
         if (streams.length) {this.cache.set(key, streams);outcome='success';}
         else this.metrics.increment('stream.empty');
         return streams;
       } catch { if(signal.aborted)outcome='timeout'; this.cooldownUntil = Date.now() + 3000; return []; }
-      finally {const ms=performance.now()-start;this.timeout.observe(type,ms,outcome);this.metrics.record('stream.'+type,ms,outcome!=='success');}
+      finally {const ms=performance.now()-start;this.timeout.observe(type,ms,outcome);this.metrics.record('stream.'+type,ms,!validResponse);}
     })().finally(() => { this.pending.delete(key); this.active--; });
     this.pending.set(key, task);
     return task;

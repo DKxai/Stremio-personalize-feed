@@ -1,7 +1,7 @@
 import type { Title, MediaType, Profile, EpisodeAirDate } from '../shared/types.js';
 import { feedPreferences, platformPriority, LANGUAGES, GENRES } from '../shared/preferences.js';
 import { TtlCache } from '../shared/cache.js';
-import { withPriority } from '../shared/performance.js';
+import { currentPriority, withPriority } from '../shared/performance.js';
 import { TmdbClient, UpstreamUnavailable } from './tmdb.js';
 import type { TvdbClient } from './tvdb.js';
 import { showCountries } from '../recommendation/views.js';
@@ -262,7 +262,7 @@ export class LiveLibrary implements LibrarySource {
       });
       this.pending.set(key, task);
     }
-    if (!usable) return task;
+    if (!usable || currentPriority()==='background') return task;
     // A client opening Home receives the last catalog while one refresh runs.
     void task.catch(() => {});
     return usable.batch;

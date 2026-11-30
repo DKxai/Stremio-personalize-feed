@@ -247,3 +247,13 @@ test('optional hub exposes only configured channel groups and authenticated play
     assert.equal((await hub.inject({ url: '/api/hub', headers: { authorization: 'Bearer ' + otherToken } })).json().f1Count, 0);
   } finally { await hub.close(); }
 });
+
+test('performance dashboard is authenticated and exposes aggregate diagnostics without credentials',async()=>{
+  assert.equal((await app.inject('/api/performance')).statusCode,401);
+  const response=await app.inject({url:'/api/performance',headers:authorization()});
+  assert.equal(response.statusCode,200);
+  const data=response.json();assert.equal(data.build,'personal-hub-home-v1');assert(data.memory.rssMb>0);
+  assert(data.latency['catalog.home']?.count>0);
+  assert(!response.body.includes(token));
+  assert.equal((await app.inject('/health')).json().version,'0.6.0');
+});

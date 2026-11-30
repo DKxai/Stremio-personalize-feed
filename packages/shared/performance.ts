@@ -2,9 +2,20 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 
 export type Priority = 'interactive' | 'home' | 'background';
 const priorities: Record<Priority, number> = { interactive: 0, home: 1, background: 2 };
-const context = new AsyncLocalStorage<Priority>();
-export const currentPriority = (): Priority => context.getStore() ?? 'home';
-export const withPriority = <T>(priority: Priority, task: () => T): T => context.run(priority, task);
+export class PriorityScope {
+  private listeners=new Set<(priority:Priority)=>void>();
+  constructor(public priority:Priority) {}
+  promote(priority:Priority) {
+    if(priorities[priority]>=priorities[this.priority]) return;
+    this.priority=priority;
+    for(const listener of [...this.listeners]) listener(priority);
+  }
+  subscribe(listener:(priority:Priority)=>void) { this.listeners.add(listener); return ()=>{this.listeners.delete(listener);}; }
+}
+const context = new AsyncLocalStorage<PriorityScope>();
+export const currentPriority = (): Priority => context.getStore()?.priority ?? 'home';
+export const withScope = <T>(scope:PriorityScope,task:()=>T):T=>context.run(scope,task);
+export const withPriority = <T>(priority: Priority, task: () => T): T => withScope(new PriorityScope(priority), task);
 
 interface Stat { count: number; errors: number; samples: number[] }
 export class PerformanceMetrics {
@@ -50,7 +61,7 @@ export class AdaptiveTimeout {
 }
 interface Job {
   key: string; priority: Priority; enqueued: number; timer: ReturnType<typeof setTimeout>;
-  start: () => void; reject: (error: Error) => void;
+  start: () => void; reject: (error: Error) => void; unsubscribe?: ()=>void;
 }
 export class SchedulerOverloaded extends Error { constructor() { super('Upstream queue capacity or deadline exceeded'); } }
 
@@ -63,22 +74,25 @@ export class PriorityScheduler {
   constructor(private readonly slots = 4, private readonly maxQueued = 128, private readonly waitMs = 12000, private readonly metrics?: PerformanceMetrics, private readonly label = 'upstream') {}
   run<T>(key: string, priority: Priority, work: () => Promise<T>): Promise<T> {
     if (this.closed || this.queue.length >= this.maxQueued) return Promise.reject(new SchedulerOverloaded());
+    if(priority==='background' && this.queue.filter(job=>job.priority==='background').length>=Math.max(1,Math.floor(this.maxQueued/4))) return Promise.reject(new SchedulerOverloaded());
+    const scope=context.getStore()?.priority===priority?context.getStore()!:new PriorityScope(priority);
     return new Promise<T>((resolve, reject) => {
       const job: Job = { key, priority, enqueued: Date.now(), reject, timer: undefined!, start: () => {
-        clearTimeout(job.timer);
+        clearTimeout(job.timer);job.unsubscribe?.();
         const low = job.priority === 'background';
         this.active++; if (low) this.background++;
         this.metrics?.record(this.label + '.queue', Date.now() - job.enqueued);
-        void Promise.resolve().then(() => withPriority(job.priority, work)).then(resolve, reject).finally(() => {
+        void Promise.resolve().then(() => withScope(scope.priority===job.priority?scope:new PriorityScope(job.priority), work)).then(resolve, reject).finally(() => {
           this.active--; if (low) this.background--; this.drain();
         });
       }};
       job.timer = setTimeout(() => {
         const index = this.queue.indexOf(job);
         if (index < 0) return;
-        this.queue.splice(index, 1); this.metrics?.increment(this.label + '.queue_timeout');
+        this.queue.splice(index, 1);job.unsubscribe?.(); this.metrics?.increment(this.label + '.queue_timeout');
         reject(new SchedulerOverloaded()); this.drain();
-      }, this.waitMs);
+      }, priority==='background'?this.waitMs*3:this.waitMs);
+      job.unsubscribe=scope.subscribe(next=>{if(priorities[next]<priorities[job.priority])job.priority=next;this.drain();});
       this.queue.push(job); this.drain();
     });
   }
@@ -100,7 +114,7 @@ export class PriorityScheduler {
   }
   close() {
     this.closed = true;
-    for (const job of this.queue.splice(0)) { clearTimeout(job.timer); job.reject(new SchedulerOverloaded()); }
+    for (const job of this.queue.splice(0)) { clearTimeout(job.timer);job.unsubscribe?.(); job.reject(new SchedulerOverloaded()); }
   }
   stats() { return { active: this.active, queued: this.queue.length, background: this.background }; }
 }

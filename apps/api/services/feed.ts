@@ -11,7 +11,7 @@ import { animeThemes, catalogViews, selectCatalog } from '../../../packages/reco
 import { TtlCache } from '../../../packages/shared/cache.js';
 import { UpstreamUnavailable } from '../../../packages/metadata/tmdb.js';
 import { HomeSnapshots, homeKey, type HomeIdentity, type HomeSnapshot, type SnapshotStore } from './home-snapshot.js';
-import { PerformanceMetrics } from '../../../packages/shared/performance.js';
+import { PerformanceMetrics, PriorityScope, currentPriority, withScope } from '../../../packages/shared/performance.js';
 
 interface ProfileSignals {
   seeds: Title[];
@@ -45,6 +45,7 @@ interface DiscoveryList {
   finished: boolean;
   revision: number;
   loading?: Promise<void>;
+  loadingScope?: PriorityScope;
   preview?: { count: number; turn: number; refreshedAt: number };
   materializedAt?: number;
   lastPageAt?: number;
@@ -191,7 +192,11 @@ export class FeedService {
         if (state.titles.length > skip) break;
         throw new UpstreamUnavailable('Đang chuẩn bị thêm kết quả. Hãy thử lại.');
       }
-      state.loading ??= extend(state).finally(() => { state.loading = undefined; });
+      if(state.loading) state.loadingScope?.promote(currentPriority());
+      else {
+        const scope=new PriorityScope(currentPriority());state.loadingScope=scope;
+        state.loading=withScope(scope,()=>extend(state)).finally(()=>{state.loading=undefined;state.loadingScope=undefined;});
+      }
       await state.loading;
     }
     if(materialized && identity && skip===0 && !state.loading && state.nextPage>0) {
@@ -211,7 +216,7 @@ export class FeedService {
       const now = this.now();
       state.preview ??= { count: Math.min(18, state.titles.length), turn: Math.floor(now / 60_000) + Math.floor(now / 86_400_000), refreshedAt: now };
       const preview = state.preview;
-      if (skip === 0 && now - preview.refreshedAt >= 60_000) {
+      if (skip === 0 && currentPriority()!=='background' && now - preview.refreshedAt >= 60_000) {
         preview.turn++;
         preview.refreshedAt = now;
       }

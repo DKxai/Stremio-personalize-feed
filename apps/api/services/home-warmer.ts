@@ -25,8 +25,9 @@ export class HomeWarmer {
     if(!this.enabled || this.closed) return;
     const existing=this.active.get(profile.id);
     this.active.delete(profile.id);
-    this.active.set(profile.id,{id:profile.id,expires:profile.id===this.owner?Infinity:Date.now()+45*60_000,
-      cursor:existing?.version===profile.version?existing.cursor:0,version:profile.version});
+    const entry=existing?.version===profile.version?existing:{id:profile.id,expires:0,cursor:0,version:profile.version};
+    entry.expires=profile.id===this.owner?Infinity:Date.now()+45*60_000;
+    this.active.set(profile.id,entry);
     while(this.active.size>4) {
       const oldest=[...this.active.keys()].find(id=>id!==this.owner);
       if(!oldest) break; this.active.delete(oldest);
