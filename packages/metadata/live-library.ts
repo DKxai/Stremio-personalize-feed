@@ -182,7 +182,7 @@ export class LiveLibrary implements LibrarySource {
   }
 
   async discoverPage(profile: Profile, type: MediaType, catalog: CatalogId, page: number, genre?: string, country?: string): Promise<DiscoverBatch> {
-    if (catalog !== 'tv-shows' && catalog !== 'animation') {
+    if (catalog !== 'tv-shows' && catalog !== 'gameshow' && catalog !== 'animation') {
       const batch = await this.candidates(profile, type, catalog, { genre }, page);
       return { titles: batch.titles, more: Boolean(batch.more) };
     }
@@ -192,9 +192,9 @@ export class LiveLibrary implements LibrarySource {
     if (selectedGenre) params.with_genres = selectedGenre;
     if (type === 'series') params.without_genres = '10763,10767,10764';
     if (catalog === 'animation') params.with_genres = selectedGenre && selectedGenre !== 16 ? '16,' + selectedGenre : 16;
-    if (catalog === 'tv-shows') Object.assign(params, { with_genres: '10764|10767', without_genres: '10763' });
+    if (catalog === 'tv-shows' || catalog === 'gameshow') Object.assign(params, { with_genres: catalog === 'gameshow' ? '10764' : '10764|10767', without_genres: '10763' });
     params[type === 'movie' ? 'primary_release_date.lte' : 'first_air_date.lte'] = dateOnly(vietnamDate(this.now()));
-    const countries = catalog === 'tv-shows' ? (country ? [country] : Object.values(showCountries)) : [undefined];
+    const countries = (catalog === 'tv-shows' || catalog === 'gameshow') ? (country ? [country] : Object.values(showCountries)) : [undefined];
     const lists = await Promise.all(countries.map(origin => this.client.get('discover/' + media,
       origin ? { ...params, with_origin_country: origin } : params)));
     const ids = new Set<number>();
@@ -205,7 +205,7 @@ export class LiveLibrary implements LibrarySource {
     const titles = await Promise.all([...ids].map(id => this.detail(id, type, feedPreferences(profile).region)));
     return {
       titles: titles.filter((t): t is Title => Boolean(t && (!genre || t.genres.includes(genre))
-        && (catalog !== 'tv-shows' || countries.some(c => c && t.originCountries?.includes(c))))),
+        && (!['tv-shows','gameshow'].includes(catalog) || countries.some(c => c && t.originCountries?.includes(c))))),
       more: lists.some(list => page < Math.min(list?.total_pages ?? 1, 500)),
     };
   }

@@ -13,6 +13,7 @@ import { MetadataStore } from '../../packages/metadata/store.js';
 import { TmdbClient } from '../../packages/metadata/tmdb.js';
 import { CommunitySignals } from '../../packages/recommendation/community.js';
 import { FeedService } from './services/feed.js';
+import { StreamBridge } from './services/stream.js';
 import { createCinemetaProvider, type MetadataProvider } from '../../packages/metadata/cinemeta.js';
 import { createManifest } from '../addon/manifest.js';
 import { createAddon } from '../addon/addon.js';
@@ -66,6 +67,23 @@ export async function buildServer(db: PrismaClient, config: Config, metadata: Me
       config.tvdbKey ? new TvdbClient(config.tvdbKey, config.tvdbPin) : undefined)
     : config.demoMode ? new FixtureLibrary() : new UnconfiguredLibrary());
   const feed = new FeedService(library, new CommunitySignals(db));
+  const streams = new StreamBridge(config.streamManifest, config.streamTimeoutMs);
+  const channels = config.channels ?? [];
+  const channelById = new Map(channels.map(channel => [channel.id, channel]));
+  const configuredManifest = (profile: Profile) => {
+    const manifest = createManifest(true, profile);
+    const resources = manifest.resources;
+    const catalogs = manifest.catalogs as unknown as Array<Record<string, unknown>>;
+    if (streams.enabled) resources.push({ name: 'stream', types: ['movie', 'series'], idPrefixes: ['tt'] });
+    if (channels.length) {
+      (manifest.types as string[]).push('tv');
+      resources.push({ name: 'meta', types: ['tv'], idPrefixes: ['pf-tv-'] }, { name: 'stream', types: ['tv'], idPrefixes: ['pf-tv-'] });
+      for (const [group, name] of [['f1', 'F1 · Kênh chính thức'], ['live', 'Live TV']]) {
+        if (channels.some(channel => channel.group === group)) catalogs.push({ type: 'tv', id: 'pf-' + group, name, extra: [{ name: 'skip', isRequired: false }] });
+      }
+    }
+    return manifest;
+  };
   await store.prune();
   const maintenance = setInterval(() => { void store.prune().catch(() => app.log.error('Cache maintenance failed')); }, 1_800_000);
   maintenance.unref();
@@ -135,6 +153,10 @@ export async function buildServer(db: PrismaClient, config: Config, metadata: Me
     return reply.code(201).send({ token, profile, ...links(token) });
   });
   app.get('/api/profile', async request => ({ profile: await authenticate(request.headers.authorization) }));
+  app.get('/api/hub', async request => {
+    await authenticate(request.headers.authorization);
+    return { streamEnabled: streams.enabled, configureUrl: config.streamConfigure, channelCount: channels.length, f1Count: channels.filter(c => c.group === 'f1').length };
+  });
   app.put<{ Body: { genres: string[]; favorites: string[] } & Partial<FeedPreferences> }>('/api/profile', {
     schema: { body: preferencesSchema },
   }, async request => {
@@ -176,7 +198,7 @@ export async function buildServer(db: PrismaClient, config: Config, metadata: Me
 
   app.get('/manifest.json', async () => createManifest(false));
   app.get<{ Params: { token: string } }>('/:token/manifest.json', async request => {
-    return createManifest(true, await fromPath(request.params.token));
+    return configuredManifest(await fromPath(request.params.token));
   });
   // Use the raw extra segment: Fastify has already percent-decoded params,
   // which would turn encoded ampersands/plus signs in film names into delimiters.
@@ -184,6 +206,10 @@ export async function buildServer(db: PrismaClient, config: Config, metadata: Me
   type CatalogParams = { token: string; type: string; id: string; extra?: string };
   const catalogHandler = async (params: CatalogParams) => {
     const profile = await fromPath(params.token);
+    if (params.type === 'tv' && ['pf-f1','pf-live'].includes(params.id) && channels.length) {
+      const query = parseCatalogQuery(params.extra);
+      return { metas: channels.filter(channel => 'pf-' + channel.group === params.id).slice(query.skip, query.skip + 30).map(({id,name,poster}) => ({ id,name,poster,type:'tv' })), cacheMaxAge: 60 };
+    }
     if ((params.type !== 'movie' && params.type !== 'series') || !params.id.startsWith('pf-') || (params.id !== 'pf-search' && !isCatalogId(params.id.slice(3)))) throw httpError(404, 'Catalog not found');
     const query = parseCatalogQuery(params.extra);
     if ((params.id === 'pf-search') !== Boolean(query.search)) throw httpError(400, 'Search requires the pf-search catalog and search query');
@@ -225,9 +251,22 @@ export async function buildServer(db: PrismaClient, config: Config, metadata: Me
     if (feedPreferences(profile).syncPlayback && event.completed) await profiles.libraryEvent(profile.id, type as 'movie' | 'series', event.id, { action: 'watched', videoIds: [id] }, 'player');
     return { success: true };
   });
+  if (streams.enabled || channels.length) app.get<{ Params: { token: string; type: string; id: string } }>('/:token/stream/:type/:id.json', async request => {
+    const { token, type, id } = request.params;
+    await fromPath(token);
+    if (type === 'tv') {
+      const channel = channelById.get(id);
+      return { streams: channel ? [{ name: channel.name, url: channel.url }] : [] };
+    }
+    return { streams: await streams.get(type, id) };
+  });
   app.get<{ Params: { token: string; type: string; id: string } }>('/:token/meta/:type/:id.json', async request => {
     const profile = await fromPath(request.params.token);
     const { type, id } = request.params;
+    if (type === 'tv' && channelById.has(id)) {
+      const channel = channelById.get(id)!;
+      return { meta: { id, type: 'tv', name: channel.name, poster: channel.poster } };
+    }
     if ((type !== 'movie' && type !== 'series') || !/^tt[0-9]{7,10}$/.test(id)) throw httpError(404, 'Title not found');
     try {
       return await createAddon(profile, feed, metadata).get('meta', type, id);

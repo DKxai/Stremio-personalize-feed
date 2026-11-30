@@ -41,6 +41,7 @@ export function catalogViews(preferences: Partial<FeedPreferences> = {}, hasHist
     Number(prefs.preferredLanguages.includes(b.id)) - Number(prefs.preferredLanguages.includes(a.id)));
   for (const language of languages) add(`lang-${language.id}`, prefs.homeExtras.includes('regional-movies') ? ['series', 'movie'] : ['series']);
   add('tv-shows', ['series'], false, ['Tất cả', ...Object.keys(showCountries)]);
+  add('gameshow', ['series'], false, ['Tất cả', ...Object.keys(showCountries)]);
   add('animation', both, false, ['Tất cả', ...genres.filter(g => g !== 'Animation')]);
   add('anime-season', ['series']);
   add('anime-episodes', ['series']);
@@ -56,7 +57,7 @@ export function catalogViews(preferences: Partial<FeedPreferences> = {}, hasHist
 
 export function selectCatalog(profile: Profile, id: CatalogId, type: MediaType, option?: string) {
   const invalid = () => Object.assign(new Error('Bộ lọc không hợp lệ cho danh mục này.'), { statusCode: 400 });
-  if (id === 'tv-shows') {
+  if (id === 'tv-shows' || id === 'gameshow') {
     if (type !== 'series' || (option && option !== 'Tất cả' && !Object.hasOwn(showCountries, option))) throw invalid();
     return { profile, id, country: option ? showCountries[option] : undefined };
   }

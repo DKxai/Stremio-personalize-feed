@@ -90,6 +90,7 @@ export class RecommendationEngine {
     const ranked = unique
       .filter(t => t.type === type && (!blocked.has(t.id) || (showingEpisodes && !dislikedIds.has(t.id))))
       .filter(t => catalog !== 'animation' || (t.genres.includes('Animation') && !t.isAnime))
+      .filter(t => catalog !== 'gameshow' || (t.type === 'series' && t.genres.includes('Reality') && t.keywords.some(k => /game.show|quiz.show|competition|contest|variety.show/i.test(k))))
       .filter(t => catalog !== 'tv-shows' || (t.type === 'series' && t.genres.some(g => g === 'Reality' || g === 'Talk') && !t.genres.includes('News')))
       .filter(t => matchesAiring(t, catalog, now))
       .filter(t => !language || ((language.codes as readonly string[]).includes(t.originalLanguage ?? '') && (language.id !== 'ja' || !t.isAnime)))

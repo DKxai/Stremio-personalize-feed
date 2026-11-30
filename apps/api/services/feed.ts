@@ -178,10 +178,10 @@ export class FeedService {
     const theme = view.theme && animeThemes[view.theme];
     const window = view.releaseBand && releaseWindow(view.releaseBand);
     const today = vietnamDate(new Date());
-    const eligible = (title: Title) => (id !== 'tv-shows' || title.originCountries?.some(code =>
+    const eligible = (title: Title) => (!['tv-shows','gameshow'].includes(id) || title.originCountries?.some(code =>
       view.country ? code === view.country : ['GB', 'JP', 'KR', 'CN'].includes(code))) && (!theme || [...title.genres, ...title.keywords].some(value => theme.test(value)))
       && (!window || inReleaseWindow(latestRelease(title, today), ...window, today));
-    const quick = Boolean(this.library.homeCandidates && !query.genre && !['tv-shows', 'animation', 'because'].includes(id));
+    const quick = Boolean(this.library.homeCandidates && !query.genre && !['tv-shows', 'gameshow', 'animation', 'because'].includes(id));
     return this.paginate(key, query.skip, DISCOVERY_PAGE_SIZE, async state => {
       if (quick && state.nextPage === 0) {
         const [batch, signals] = await Promise.all([
