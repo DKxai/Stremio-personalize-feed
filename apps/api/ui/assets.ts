@@ -1,5 +1,6 @@
 export const configureStyle = `
 :root{color-scheme:dark;font-family:system-ui,-apple-system,sans-serif;background:#101018;color:#f2f2fb}*{box-sizing:border-box}body{margin:0}main{max-width:1000px;margin:auto;padding:48px 24px}header{max-width:700px;margin-bottom:28px}.badge{font-size:12px;letter-spacing:2px;color:#b9a1ff}h1{font-size:clamp(32px,5vw,52px);line-height:1.1;margin:18px 0}h2{font-size:21px}h3{margin-top:30px}p,footer{color:#b8b8cb;line-height:1.6}aside{background:#242034;border:1px solid #443755;padding:18px;border-radius:12px;font-size:14px;line-height:1.6}section{margin:32px 0}label{display:block;margin:12px 0 8px}input,select{background:#1c1c2a;color:inherit;border:1px solid #45455b;border-radius:8px;padding:12px;font:inherit;max-width:100%}input[type=search],input[readonly]{width:100%}input[type=checkbox]{accent-color:#a388ff;width:17px;height:17px;margin-right:9px}button,.button{border:0;background:#9876f7;color:#100c22;padding:13px 20px;border-radius:9px;font-weight:700;font-size:15px;cursor:pointer;text-decoration:none;display:inline-block;margin:8px 8px 8px 0}button:disabled{opacity:.5;cursor:wait}.secondary{background:#303044;color:#eee}.choices{display:flex;flex-wrap:wrap;gap:9px}.choices label{border:1px solid #414158;background:#1c1c2a;padding:10px;border-radius:20px;margin:0;display:flex;align-items:center}.choices label:has(input:checked){border-color:#b8a0ff;background:#33294b}.title-list{max-height:310px;overflow:auto;border:1px solid #363648;border-radius:10px;margin-top:12px;padding:8px}.title-list>div{padding:10px;border-bottom:1px solid #363648}.title-list>div>span{display:block}.title-list label{display:inline-flex!important;padding:8px;margin:0;display:flex;align-items:center}.title-list small{color:#9999ae;margin-left:auto;padding-left:12px}#status{min-height:26px;color:#bdaaff}#storage{font-size:14px;color:#e7c583}.cards{display:flex;gap:16px;overflow:auto;padding-bottom:10px}.card{flex:0 0 170px;background:#1d1d2b;border-radius:10px;padding:10px}.card img{width:150px;height:220px;object-fit:cover;border-radius:6px}.card strong{display:block;margin:8px 0;min-height:40px}.card .details{font-size:12px;max-height:100px;overflow:auto}.card button{font-size:12px;padding:7px;margin:3px}.card button.active{background:#c8b7ff}.card button.secondary.active{outline:2px solid #c8b7ff}a{color:#c4afff;overflow-wrap:anywhere}footer{margin-top:50px;font-size:13px}[hidden]{display:none!important}:focus-visible{outline:3px solid #d9caff;outline-offset:3px}@media(max-width:600px){main{padding:28px 16px}.title-list small{font-size:10px}}
+.shell{display:grid;grid-template-columns:248px minmax(0,1fr);min-height:100vh;max-width:1450px;margin:auto}.sidebar{position:sticky;top:0;height:100vh;overflow:auto;border-right:1px solid #303041;background:#14141f;padding:24px 14px}.brand{font-size:18px;letter-spacing:1px;font-weight:800;margin:10px 10px 32px}.brand b{color:#b9a1ff}.brand small{display:block;font-size:10px;color:#9696ab;letter-spacing:1px;margin-top:7px}.nav-label{font-size:10px;font-weight:700;letter-spacing:1.5px;color:#9595ab;margin:24px 10px 8px}.sidebar button{display:block;text-align:left;background:transparent;color:#bbbace;width:100%;font-size:14px;font-weight:500;margin:3px 0;padding:11px 12px;border-radius:7px}.sidebar button[aria-current=page]{background:#33294b;color:#e1d6ff;box-shadow:inset 3px 0 #a388ff}.sidebar button:hover{background:#242438}.shell main{width:100%;max-width:1000px;padding:32px 30px}.shell header h1{font-size:clamp(26px,4vw,38px)}.shell section[data-panel]{border:1px solid #303044;background:#171723;border-radius:14px;padding:22px;margin:18px 0}.settings-card{border:1px solid #37364a;border-radius:10px;padding:16px;background:#1d1d2b}.settings-card h3{margin:0}#preferences>button{position:sticky;bottom:12px;z-index:2;box-shadow:0 4px 20px #101018aa}.shell footer{margin-top:32px}@media(max-width:750px){.shell{display:block}.sidebar{position:sticky;z-index:5;height:auto;display:flex;overflow:auto;gap:5px;padding:7px 10px;top:0;border-right:0;border-bottom:1px solid #303041}.sidebar .brand,.sidebar .nav-label{display:none}.sidebar button{width:auto;flex:none;white-space:nowrap;margin:0;padding:10px}.shell main{padding:18px 12px}.shell section[data-panel]{padding:15px}.shell header{margin-bottom:12px}}
 `;
 
 export const configureScript = String.raw`
@@ -7,12 +8,15 @@ export const configureScript = String.raw`
 const $ = id => document.getElementById(id);
 const candidate = location.pathname.split('/').filter(Boolean);
 let token = candidate.length === 2 ? candidate[0] : sessionStorage.getItem('pf-token');
-let currentProfile = null, library = null, previewVersion = 0, skip = 0, searchVersion = 0, searchTimer;
+let currentProfile = null, library = null, previewVersion = 0, skip = 0, searchVersion = 0, searchTimer, previewController, favoriteController;
+let activePage = 'preferences', previewLoaded = false;
 const favorites = new Set(), watched = new Set();
 const titles = new Map();
 const status = message => { $('status').textContent = message; };
 async function api(path, options = {}) {
-  const response = await fetch(path, { ...options, headers: { 'Content-Type':'application/json', ...(token ? { Authorization:'Bearer ' + token } : {}), ...options.headers } });
+  const timeout = AbortSignal.timeout(20_000);
+  const signal = options.signal ? AbortSignal.any([timeout, options.signal]) : timeout;
+  const response = await fetch(path, { ...options, signal, headers: { 'Content-Type':'application/json', ...(token ? { Authorization:'Bearer ' + token } : {}), ...options.headers } });
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || 'Không thể hoàn thành yêu cầu');
   return data;
@@ -57,7 +61,7 @@ function showInstallation() {
   const url=location.origin+'/'+token+'/manifest.json';
   $('manifest-url').value=url; $('install').href=url.replace(/^https?:/, 'stremio:');
   const edit=document.createElement('a');edit.href=location.origin+'/'+token+'/configure';edit.textContent='Mở lại trang quản lý profile';
-  $('edit-link').replaceChildren(edit); $('installation').hidden=false; $('preview').hidden=false;
+  $('edit-link').replaceChildren(edit); $('installation').hidden=activePage !== 'install'; $('preview').hidden=activePage !== 'preview';
   $('invitation-section').hidden=true; $('save').textContent='Cập nhật sở thích';
 }
 function option(select, value, label) {
@@ -83,15 +87,19 @@ function refreshFilters(reset=false) {
   select.disabled=!allowed.length;
 }
 async function preview(more=false) {
+  if(!token || activePage !== 'preview') return;
   const version=++previewVersion;
+  previewController?.abort(); previewController=new AbortController();
+  const started=performance.now();
   if(!more) { skip=0; $('rows').replaceChildren(); }
   $('more').hidden=true; status('Đang tải catalog… Lần đầu cần đồng bộ metadata.');
   try {
     const query=$('discover-search').value.trim(), catalog=query ? 'search' : $('catalog-choice').value;
     const extra=new URLSearchParams();if(skip) extra.set('skip',skip);if(query) extra.set('search',query);
     if(!query && !['saved','watched'].includes(catalog) && $('discover-genre').value) extra.set('genre',$('discover-genre').value);
-    const data=await api('/'+token+'/catalog/'+$('media-type').value+'/pf-'+catalog+(extra.size ? '/'+extra.toString() : '')+'.json');
+    const data=await api('/'+token+'/catalog/'+$('media-type').value+'/pf-'+catalog+(extra.size ? '/'+extra.toString() : '')+'.json', {signal:previewController.signal});
     if(version!==previewVersion) return;
+    previewLoaded=true; $('timing').textContent='Catalog gần nhất: '+Math.round(performance.now()-started)+' ms · '+data.metas.length+' mục';
     const cards=document.createElement('div');cards.className='cards';
     if(!data.metas.length) { const p=document.createElement('p');p.textContent='Chưa có phim khớp bộ lọc. Thử khu vực/nền tảng khác. Mục mới không bù bằng phim cũ.';cards.append(p); }
     for(const meta of data.metas) {
@@ -111,9 +119,9 @@ async function preview(more=false) {
       }
       cards.append(card);
     }
-    $('rows').append(cards);$('more').hidden=data.metas.length<100;skip+=100;
+    $('rows').append(cards);$('more').hidden=data.metas.length===0;skip+=data.metas.length;
     status('Đã tải catalog. Trong Stremio, các bộ sưu tập hiển thị thành từng hàng.');
-  } catch(error) { if(version===previewVersion) status(error.message); }
+  } catch(error) { if(version===previewVersion && error.name!=='AbortError') {status(error.message);$('more').hidden=!more;} }
 }
 $('preferences').addEventListener('submit',async event=>{
   event.preventDefault();$('save').disabled=true;
@@ -134,8 +142,8 @@ $('preferences').addEventListener('submit',async event=>{
       $('discover-search').value = '';
       $('discover-genre').value = '';
     }
-    refreshFilters();
-    await preview();
+    refreshFilters(); previewLoaded=false;
+    if(activePage==='preview') await preview(); else status('Đã lưu cấu hình.');
   } catch(error) { status(error.message); }
   finally { $('save').disabled=false; }
 });
@@ -150,13 +158,14 @@ $('run-search').addEventListener('click',()=>preview());
 $('discover-search').addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();preview();}});
 $('more').addEventListener('click',()=>preview(true));
 $('search').addEventListener('input',()=>{
+  favoriteController?.abort(); favoriteController=new AbortController();
   clearTimeout(searchTimer);const version=++searchVersion;
   searchTimer=setTimeout(async()=>{
     const query=$('search').value.trim();
     if(query.length<2) { renderFavorites(library.titles);return; }
-    try { const data=await api('/api/search?q='+encodeURIComponent(query)+'&region='+$('region').value);if(version===searchVersion) renderFavorites(data.titles); }
-    catch(error) { status(error.message); }
-  },500);
+    try { const data=await api('/api/search?q='+encodeURIComponent(query)+'&region='+$('region').value,{signal:favoriteController.signal});if(version===searchVersion) renderFavorites(data.titles); }
+    catch(error) { if(error.name!=='AbortError' && version===searchVersion) status(error.message); }
+  },350);
 });
 $('favorites').addEventListener('change',async event=>{
   const input=event.target, set=input.dataset.kind==='watched' ? watched : favorites;
@@ -167,8 +176,23 @@ $('favorites').addEventListener('change',async event=>{
     catch(error){input.checked=!input.checked;status(error.message);input.disabled=false;}
   } else if(input.checked) set.add(input.value);else set.delete(input.value);
 });
+function navigate(page, push=true) {
+  if(!document.querySelector('[data-nav="'+page+'"]')) page='preferences';
+  if(!token && ['preview','install'].includes(page)) page='preferences';
+  activePage=page;
+  for(const panel of document.querySelectorAll('[data-panel]')) panel.hidden=panel.dataset.panel!==page;
+  for(const button of document.querySelectorAll('[data-nav]')) {
+    if(button.dataset.nav===page) button.setAttribute('aria-current','page');else button.removeAttribute('aria-current');
+  }
+  if(page!=='preview') {previewController?.abort();previewVersion++;}
+  if(push) {const url=new URL(location.href);url.searchParams.set('page',page);history.replaceState(null,'',url);}
+  if(page==='preview' && !previewLoaded && library) void preview();
+}
+for(const button of document.querySelectorAll('[data-nav]')) button.addEventListener('click',()=>navigate(button.dataset.nav));
+navigate('preferences',false);
 (async()=>{
   try {
+    const initialPage=new URLSearchParams(location.search).get('page') || 'preferences';
     library=await api('/api/library');
     $('demo').textContent=library.source==='tmdb' ? 'Nguồn trực tiếp: TMDB. Xu hướng tuần được làm mới tự động; nền tảng được lọc theo khu vực. Phim mới dùng ngày phát hành, không phải ngày được thêm vào nền tảng.' : library.demo ? 'DEMO: dữ liệu mẫu. Các catalog xu hướng/mới để trống. Thêm TMDB token vào máy chủ để bật dữ liệu thật.' : 'Máy chủ chưa có TMDB_READ_ACCESS_TOKEN. Feed trực tiếp chưa sẵn sàng. Chủ server cần cấu hình token rồi khởi động lại.';
     $('storage').textContent=library.storage==='ephemeral' ? 'Dữ liệu trên ổ tạm sẽ mất khi redeploy. Cần ổ bền vững để giữ profile.' : '';
@@ -187,11 +211,13 @@ $('favorites').addEventListener('change',async event=>{
       try { data=await api('/api/profile'); }
       catch(error) { if(candidate.length===2) throw error;token=null;sessionStorage.removeItem('pf-token'); }
       if(data) {
-        const saved=await api('/api/favorites');for(const title of saved.titles) titles.set(title.id,title);
-        fillProfile(data.profile);showInstallation();refreshFilters();await preview();
+        fillProfile(data.profile);showInstallation();refreshFilters();
+        void api('/api/favorites').then(saved=>{for(const title of saved.titles) titles.set(title.id,title);renderFavorites();}).catch(()=>{});
       }
     }
-    if(!token) status('Chọn thể loại và phim yêu thích để bắt đầu.');$('save').disabled=false;
+    if(!token) status('Chọn thể loại và phim yêu thích để bắt đầu.');else status('Đã tải cấu hình.');$('save').disabled=false;
+    navigate(initialPage,false);
+    if(token) void api('/api/hub').then(hub=>{ $('engine-status').textContent=hub.streamEnabled?'Đã bật stream bridge.':'Chưa cấu hình AIOStreams manifest trên máy chủ.'; if(hub.configureUrl){$('engine-link').href=hub.configureUrl;$('engine-link').hidden=false;} $('live-status').textContent=hub.channelCount+' kênh được cấu hình · '+hub.f1Count+' mục F1.'; }).catch(()=>{});
   } catch(error) { status(error.message); }
 })();
 `;
