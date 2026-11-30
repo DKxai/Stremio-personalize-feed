@@ -11,6 +11,7 @@ export type InteractionKind = 'like' | 'dislike' | 'watched' | 'unwatched' | 'un
 
 export class ProfileService {
   private readonly cache = new TtlCache<Profile>(120, 5000);
+  private readonly pending = new Map<string, Promise<Profile | null>>();
   constructor(private readonly db: PrismaClient) {}
 
   async create(genres: string[], favorites: string[], feed: FeedPreferences = feedPreferences(), watched: string[] = [], types: Record<string, MediaType> = {}): Promise<{ token: string; profile: Profile }> {
@@ -32,6 +33,14 @@ export class ProfileService {
   async find(token: string): Promise<Profile | null> {
     if (!validToken(token)) return null;
     const hash = tokenHash(token);
+    const pending = this.pending.get(hash);
+    if (pending) return pending;
+    const task = this.findByHash(hash).finally(() => this.pending.delete(hash));
+    this.pending.set(hash, task);
+    return task;
+  }
+
+  private async findByHash(hash: string): Promise<Profile | null> {
     const head = await this.db.user.findUnique({ where: { tokenHash: hash }, select: { id: true, version: true } });
     if (!head) return null;
     const cached = this.cache.get(hash);

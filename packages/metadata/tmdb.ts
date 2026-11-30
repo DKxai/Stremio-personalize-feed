@@ -34,14 +34,22 @@ export class TmdbClient {
         return value;
       }
       if (Date.now() < this.retryAt) throw new UpstreamUnavailable();
-      if (this.active >= 4) await new Promise<void>(resolve => this.queue.push(resolve));
+      if (this.active >= 4) await new Promise<void>((resolve, reject) => {
+        const enter = () => { clearTimeout(timer); resolve(); };
+        const timer = setTimeout(() => {
+          const index = this.queue.indexOf(enter);
+          if (index >= 0) this.queue.splice(index, 1);
+          reject(new UpstreamUnavailable());
+        }, 12_000);
+        this.queue.push(enter);
+      });
       else this.active++;
       try {
         if (Date.now() < this.retryAt) throw new UpstreamUnavailable();
         if (this.credentials.apiKey && !this.credentials.token) query.set('api_key', this.credentials.apiKey);
         const response = await this.fetcher(`https://api.themoviedb.org/3/${path}?${query}`, {
           headers: { accept: 'application/json', ...(this.credentials.token ? { Authorization: `Bearer ${this.credentials.token}` } : {}) },
-          signal: AbortSignal.timeout(10_000),
+          signal: AbortSignal.timeout(8_000),
         });
         if (response.status === 429) {
           const retry = response.headers.get('retry-after')?.trim() ?? '';
@@ -54,7 +62,7 @@ export class TmdbClient {
         const data = await response.json();
         if (!data || typeof data !== 'object') throw new UpstreamUnavailable();
         const value = project ? project(data) : data;
-        await this.store?.write(key, value, ttl);
+        await this.store?.write(key, value, ttl).catch(() => undefined);
         this.memory.set(key, value, Math.min(ttl, 1_800_000));
         return value;
       } catch (error) { throw error instanceof UpstreamUnavailable ? error : new UpstreamUnavailable(); }

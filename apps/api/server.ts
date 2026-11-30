@@ -16,6 +16,8 @@ import { FeedService } from './services/feed.js';
 import { createCinemetaProvider, type MetadataProvider } from '../../packages/metadata/cinemeta.js';
 import { createManifest } from '../addon/manifest.js';
 import { createAddon } from '../addon/addon.js';
+import { toMetaPreview } from '../../packages/metadata/mapper.js';
+import type { CatalogId } from '../../packages/recommendation/catalogs.js';
 import { parseCatalogQuery } from '../../packages/recommendation/catalog-query.js';
 import { parseLibraryEvent, parsePlayerEvent } from '../../packages/shared/stremio-events.js';
 import { CATALOGS, isCatalogId } from '../../packages/recommendation/catalogs.js';
@@ -186,9 +188,9 @@ export async function buildServer(db: PrismaClient, config: Config, metadata: Me
     const query = parseCatalogQuery(params.extra);
     if ((params.id === 'pf-search') !== Boolean(query.search)) throw httpError(400, 'Search requires the pf-search catalog and search query');
     if (query.genre && ['pf-saved','pf-watched','pf-search'].includes(params.id)) throw httpError(400, 'This catalog does not accept genre');
-    const addon = createAddon(profile, feed, metadata);
-    const result = await addon.get('catalog', params.type, params.id, { ...query, ...(query.genre ? { genre: query.genre } : {}) });
-    return result;
+    // Avoid constructing and validating an SDK manifest for each parallel Home row.
+    const id = params.id.slice(3) as CatalogId | 'search';
+    return { metas: (await feed.page(profile, params.type, id, query)).map(toMetaPreview), cacheMaxAge: 0 };
   };
   const serveCatalog = async (request: FastifyRequest<{ Params: CatalogParams }>, reply: FastifyReply) => {
     const started = performance.now();
