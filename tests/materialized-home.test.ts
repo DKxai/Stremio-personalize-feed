@@ -113,3 +113,21 @@ test('Discover returns a useful partial page, prepares next page and preserves r
     assert.deepEqual(await request(40),[]);
   } finally {await service.close();for(const t of titles)t.genres=['Drama'];}
 });
+
+test('source slice cursor continues within a single source page and preserves exact offsets',async()=>{
+  let calls:Array<[number,number|undefined]>=[];
+  const source:LibrarySource={...makeSource(()=>{}),async discoverPage(_p,_t,_c,page,_g,_country,offset){
+    calls.push([page,offset]);
+    const start=(page-1)*24+(offset??0);
+    const end=Math.min(start+12,page*24,titles.length);
+    return {titles:titles.slice(start,end),more:end<titles.length,nextOffset:end<page*24 && end<titles.length?(offset??0)+12:undefined};
+  }};
+  const service=new FeedService(source,undefined,Date.now,undefined,new PerformanceMetrics(),true);
+  try {
+    for(const t of titles)t.genres=['Animation'];
+    let offset=0;const all:Title[]=[];
+    while(offset<40){const page=await service.page(profile,'movie','animation',{skip:offset,genre:'Tất cả'});assert(page.length);all.push(...page);offset+=page.length;}
+    assert.deepEqual(calls,[[1,0],[1,12],[2,0],[2,12]]);
+    assert.equal(new Set(all.map(t=>t.id)).size,40);
+  }finally{await service.close();for(const t of titles)t.genres=['Drama'];}
+});

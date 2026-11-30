@@ -12,6 +12,7 @@ export interface SnapshotStore {
 export interface HomeSnapshot {
   titles: Title[];
   nextPage: number;
+  sourceOffset?: number;
   finished: boolean;
   generatedAt: number;
 }
@@ -32,7 +33,7 @@ function valid(value: unknown): value is HomeSnapshot {
   if (!value || typeof value !== 'object') return false;
   const row = value as HomeSnapshot;
   return Array.isArray(row.titles) && row.titles.length <= 100 && row.titles.every(t=>t && /^tt\d{7,10}$/.test(t.id) && typeof t.name === 'string' && ['movie','series'].includes(t.type))
-    && Number.isInteger(row.nextPage) && row.nextPage >= 1 && row.nextPage <= 4 && typeof row.finished === 'boolean' && Number.isFinite(row.generatedAt);
+    && Number.isInteger(row.nextPage) && row.nextPage >= 1 && row.nextPage <= 4 && (row.sourceOffset===undefined || Number.isInteger(row.sourceOffset) && row.sourceOffset>0 && row.sourceOffset<=200) && typeof row.finished === 'boolean' && Number.isFinite(row.generatedAt);
 }
 
 /** Ordered, bounded, per-profile Home snapshots. Refreshes never replace a live pagination cursor. */

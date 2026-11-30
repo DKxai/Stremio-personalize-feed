@@ -42,6 +42,7 @@ interface DiscoveryList {
   titles: Title[];
   ids: Set<string>;
   nextPage: number;
+  sourceOffset?: number;
   finished: boolean;
   revision: number;
   loading?: Promise<void>;
@@ -107,7 +108,7 @@ export class FeedService {
     return this.page(profile,type,catalog,{skip:0});
   }
   private newList(snapshot?: HomeSnapshot): DiscoveryList {
-    return { titles: snapshot ? [...snapshot.titles] : [], ids: new Set(snapshot?.titles.map(t=>t.id)), nextPage:snapshot?.nextPage??0, finished:snapshot?.finished??false, revision:++this.revision, materializedAt:snapshot?.generatedAt, firstCount:snapshot?Math.min(30,snapshot.titles.length):undefined, persisted:Boolean(snapshot) };
+    return { titles: snapshot ? [...snapshot.titles] : [], ids: new Set(snapshot?.titles.map(t=>t.id)), nextPage:snapshot?.nextPage??0, sourceOffset:snapshot?.sourceOffset, finished:snapshot?.finished??false, revision:++this.revision, materializedAt:snapshot?.generatedAt, firstCount:snapshot?Math.min(30,snapshot.titles.length):undefined, persisted:Boolean(snapshot) };
   }
   private async restore(key:string,identity:HomeIdentity) {
     const pending=this.restoring.get(key); if(pending) return pending;
@@ -196,16 +197,17 @@ export class FeedService {
     const fastScroll=this.scrollPrefetch && this.library.mode==='tmdb' && foreground && (explicitDiscover || skip>0);
     const receivedAt=performance.now();
     const extend = async (target:DiscoveryList) => {
-      const { titles: batch, more } = await load(target);
+      const { titles: batch, more, nextOffset } = await load(target);
       for (const title of batch) {
         if (target.ids.has(title.id)) continue;
         target.titles.push(title);
         target.ids.add(title.id);
       }
-      target.nextPage++;
+      if(nextOffset!==undefined) target.sourceOffset=nextOffset;
+      else {target.nextPage++;target.sourceOffset=undefined;}
       target.finished = !more;
     };
-    const snapshot=(target:DiscoveryList):HomeSnapshot=>({titles:[...target.titles],nextPage:target.nextPage,finished:target.finished,generatedAt:target.materializedAt??this.now()});
+    const snapshot=(target:DiscoveryList):HomeSnapshot=>({titles:[...target.titles],nextPage:target.nextPage,sourceOffset:target.sourceOffset,finished:target.finished,generatedAt:target.materializedAt??this.now()});
     const diversify=(target:DiscoveryList)=>{
       if(!materialized || !identity) return;
       const preceding=catalogViews(identity.profile).filter(v=>v.home && v.type===identity.type);
@@ -317,6 +319,7 @@ export class FeedService {
     const eligible = (title: Title) => (!['tv-shows','gameshow'].includes(id) || title.originCountries?.some(code =>
       view.country ? code === view.country : ['GB', 'JP', 'KR', 'CN'].includes(code))) && (!theme || [...title.genres, ...title.keywords].some(value => theme.test(value)))
       && (!window || inReleaseWindow(latestRelease(title, today), ...window, today));
+    const slicedRows=new Set<CatalogId>(['recommended','anime','gems','because','top','genres','lang-ko','lang-en','lang-ja','lang-zh','korean','japanese','chinese','animation','tv-shows','gameshow','anime-completed','anime-gems','donghua']);
     const quick = Boolean(this.library.homeCandidates && !query.genre && ['recommended', 'anime', 'gems', 'lang-ko', 'lang-en', 'lang-ja', 'lang-zh', 'korean', 'japanese', 'chinese'].includes(id));
     return this.paginate(key, query.skip, DISCOVERY_PAGE_SIZE, async state => {
       if (quick && state.nextPage === 0) {
@@ -333,15 +336,18 @@ export class FeedService {
         return { titles: titles.filter(eligible), more: Boolean(this.library.discoverPage) };
       }
       const page = quick || id === 'recommended' ? state.nextPage : state.nextPage + 1;
+      // Preserve complete first batches for Home, dates and platform ordering.
+      // Discover may continue within the same source round instead of hydrating 80+ IDs at once.
+      const sliced=this.scrollPrefetch && slicedRows.has(id) && (state.nextPage>0 || Boolean(query.genre) || !identity || state.sourceOffset!==undefined);
       const [source, signals] = await Promise.all([
-        this.library.discoverPage(profile, type, id, page, view.genre, view.country), this.profileSignals(profile),
+        this.library.discoverPage(profile, type, id, page, view.genre, view.country,sliced?state.sourceOffset??0:undefined), this.profileSignals(profile),
       ]);
       if (id === 'because' && !signals.seeds.length) return { titles: [], more: false };
       const candidates = source.titles.filter(t => !state.ids.has(t.id) && eligible(t));
       const titles = this.engine.recommend(view.genre ? { ...profile, genres: [view.genre] } : profile,
-        type, id, candidates, signals.seeds, 'discover/' + state.revision + '/' + page,
+        type, id, candidates, signals.seeds, 'discover/' + state.revision + '/' + page + '/' + (state.sourceOffset??0),
         signals.community, state.titles.slice(-4));
-      return { titles, more: source.more };
+      return { titles, more: source.more, nextOffset:source.nextOffset };
     }, !query.genre, !query.genre && rotatingHomeRows.has(id), identity, Boolean(query.genre) || !catalogViews(profile).some(v=>v.id===catalog && v.type===type && v.home));
   }
 }
