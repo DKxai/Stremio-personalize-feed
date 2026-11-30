@@ -70,8 +70,10 @@ export async function buildServer(db: PrismaClient, config: Config, metadata: Me
   const streams = new StreamBridge(config.streamManifest, config.streamTimeoutMs);
   const channels = config.channels ?? [];
   const channelById = new Map(channels.map(channel => [channel.id, channel]));
+  const ownsHub = (profile: Profile) => Boolean(config.hubProfileId && profile.id === config.hubProfileId);
   const configuredManifest = (profile: Profile) => {
     const manifest = createManifest(true, profile);
+    if (!ownsHub(profile)) return manifest;
     const resources = manifest.resources;
     const catalogs = manifest.catalogs as unknown as Array<Record<string, unknown>>;
     if (streams.enabled) resources.push({ name: 'stream', types: ['movie', 'series'], idPrefixes: ['tt'] });
@@ -158,7 +160,8 @@ export async function buildServer(db: PrismaClient, config: Config, metadata: Me
   });
   app.get('/api/profile', async request => ({ profile: await authenticate(request.headers.authorization) }));
   app.get('/api/hub', async request => {
-    await authenticate(request.headers.authorization);
+    const profile = await authenticate(request.headers.authorization);
+    if (!ownsHub(profile)) return { streamEnabled: false, channelCount: 0, f1Count: 0 };
     return { streamEnabled: streams.enabled, configureUrl: config.streamConfigure, channelCount: channels.length, f1Count: channels.filter(c => c.group === 'f1').length };
   });
   app.put<{ Body: { genres: string[]; favorites: string[] } & Partial<FeedPreferences> }>('/api/profile', {
@@ -210,7 +213,7 @@ export async function buildServer(db: PrismaClient, config: Config, metadata: Me
   type CatalogParams = { token: string; type: string; id: string; extra?: string };
   const catalogHandler = async (params: CatalogParams) => {
     const profile = await fromPath(params.token);
-    if (params.type === 'tv' && ['pf-f1','pf-live'].includes(params.id) && channels.length) {
+    if (ownsHub(profile) && params.type === 'tv' && ['pf-f1','pf-live'].includes(params.id) && channels.length) {
       const query = parseCatalogQuery(params.extra);
       return { metas: channels.filter(channel => 'pf-' + channel.group === params.id).slice(query.skip, query.skip + 30).map(({id,name,poster}) => ({ id,name,poster,type:'tv' })), cacheMaxAge: 60 };
     }
@@ -257,7 +260,8 @@ export async function buildServer(db: PrismaClient, config: Config, metadata: Me
   });
   if (streams.enabled || channels.length) app.get<{ Params: { token: string; type: string; id: string } }>('/:token/stream/:type/:id.json', async request => {
     const { token, type, id } = request.params;
-    await fromPath(token);
+    const profile = await fromPath(token);
+    if (!ownsHub(profile)) throw httpError(404, 'Stream not found');
     if (type === 'tv') {
       const channel = channelById.get(id);
       return { streams: channel ? [{ name: channel.name, url: channel.url }] : [] };
@@ -267,7 +271,7 @@ export async function buildServer(db: PrismaClient, config: Config, metadata: Me
   app.get<{ Params: { token: string; type: string; id: string } }>('/:token/meta/:type/:id.json', async request => {
     const profile = await fromPath(request.params.token);
     const { type, id } = request.params;
-    if (type === 'tv' && channelById.has(id)) {
+    if (ownsHub(profile) && type === 'tv' && channelById.has(id)) {
       const channel = channelById.get(id)!;
       return { meta: { id, type: 'tv', name: channel.name, poster: channel.poster } };
     }

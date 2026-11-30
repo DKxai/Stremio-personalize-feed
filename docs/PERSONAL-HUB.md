@@ -4,12 +4,13 @@ The feed and the stream engine are separate processes. Only the feed is installe
 
 ## Self-hosting
 Use the upstream stable Docker Compose and HTTPS setup: https://aiostreams.org/getting-started/deployment/ . Store its BASE_URL and 64-character hex SECRET_KEY in private host settings. Require authentication on its configuration page. Do not commit either engine credentials or configured manifest URLs. If Botkeep cannot run multiple containers, deploy AIOStreams as a separate service (or VPS). Set these server-side environment variables on the feed:
+- HUB_PROFILE_ID: your existing profile.id from the authenticated /api/profile response. Without this setting, the optional stream and live routes remain inaccessible to every profile.
 - AIOSTREAMS_MANIFEST_URL: the configured engine installation URL ending in /manifest.json, not /configure.
 - AIOSTREAMS_CONFIGURE_URL: HTTPS dashboard link (prefer the non-secret instance configuration page).
 - STREAM_TIMEOUT_MS: 12000 default. Set the engine's total search budget shorter than this.
 - LIVE_CHANNELS_JSON: optional JSON array with id, name, group (f1 or live), URL (HTTPS authorized direct playback) and optional poster. No invented live status, schedules or automatic third-party channel scraping.
 
-The bridge is intentionally server-owned and single-user oriented. It returns upstream streams in their original order, with a 15-second successful response cache, single-flight, six concurrent upstream requests and short error cooldown. No media is proxied through the feed. The stream engine retains all actual services, filtering, sorting, source groups and formatting settings. The dashboard links to it rather than impersonating its settings API. Do not expose a shared bridge containing private upstream credentials to other users.
+The bridge is server-owned and available only to the explicitly configured owner profile. It returns upstream streams in their original order, with a 15-second successful response cache, single-flight, six concurrent upstream requests and short error cooldown. No media is proxied through the feed. The stream engine retains all actual services, filtering, sorting, source groups and formatting settings. The dashboard links to it rather than impersonating its settings API. Do not expose a shared bridge containing private upstream credentials to other users.
 
 ## Tuning for responsiveness
 Start with a small source set that you have rights to access, measure independently and remove redundant sources. Use the engine's Dynamic strategy or conditional groups where appropriate, rather than waiting on every slow source. Start with 5–7 seconds per source and a total target around 8–10 seconds; validate against real availability. Preserve quality, correct title/episode, language and device compatibility ahead of raw size. Turn off unnecessary proxying. See https://aiostreams.org/configuration/options/ .
