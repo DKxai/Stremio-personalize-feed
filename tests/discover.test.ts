@@ -172,3 +172,28 @@ test('Home surfaces deeper and fresh picks on later visits, without refetching o
   const rest = await get(next.length);
   assert.equal(new Set([...next, ...rest].map(t => t.id)).size, rows.length);
 });
+
+test('live multi-country source hydrates only twenty IDs per slice, including last source page',async()=>{
+  let detailCalls=0,listCalls=0;
+  const countries=['GB','JP','KR','CN'];
+  const library=new LiveLibrary(new TmdbClient({token:'test'},undefined,async input=>{
+    const url=new URL(String(input));
+    if(url.pathname.includes('/discover/')){
+      listCalls++;const index=countries.indexOf(url.searchParams.get('with_origin_country')??'');
+      assert(index>=0);
+      return Response.json({total_pages:1,results:Array.from({length:20},(_,i)=>({id:index*20+i+1}))});
+    }
+    detailCalls++;const id=Number(url.pathname.split('/').at(-1));
+    return Response.json({name:'Series '+id,first_air_date:'2020-01-01',external_ids:{imdb_id:'tt'+(1000000+id)},genres:[{id:10764}],origin_country:[countries[Math.floor((id-1)/20)]],original_language:'en'});
+  }));
+  const result=[];
+  let offset:number|undefined=0;
+  do{
+    const batch=await library.discoverPage(profile,'series','tv-shows',1,undefined,undefined,offset);
+    assert.equal(batch.titles.length,20);result.push(...batch.titles);
+    assert.equal(detailCalls,result.length);
+    offset=batch.nextOffset;
+    assert.equal(batch.more,offset!==undefined);
+  }while(offset!==undefined);
+  assert.equal(result.length,80);assert.equal(new Set(result.map(t=>t.id)).size,80);assert.equal(listCalls,4);
+});

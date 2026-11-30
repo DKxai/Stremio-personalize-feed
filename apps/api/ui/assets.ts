@@ -176,6 +176,23 @@ $('favorites').addEventListener('change',async event=>{
     catch(error){input.checked=!input.checked;status(error.message);input.disabled=false;}
   } else if(input.checked) set.add(input.value);else set.delete(input.value);
 });
+async function loadPerformance(){
+  if(!token) { $('performance-summary').textContent='Cần profile để xem số liệu.';return; }
+  try {
+    const data=await api('/api/performance');
+    $('performance-summary').textContent=data.build+' · RAM '+data.memory.rssMb+' MB RSS / '+data.memory.heapMb+' MB heap · CPU tích lũy '+data.cpuSeconds+' giây · Uptime '+data.uptimeSeconds+' giây';
+    const box=$('performance-metrics');box.replaceChildren();
+    const append=(label,value)=>{const p=document.createElement('p');const strong=document.createElement('strong');strong.textContent=label+': ';p.append(strong,document.createTextNode(String(value)));box.append(p);};
+    append('Làm ấm Home',data.warmer.enabled ? (data.warmer.running?'Đang chạy':'Sẵn sàng') : 'Tắt');
+    if(data.tmdb){append('TMDB hàng đợi',data.tmdb.queue.active+' đang chạy / '+data.tmdb.queue.queued+' chờ');append('TMDB timeout (ms)',Object.entries(data.tmdb.timeouts).map(([k,v])=>k+' '+v).join(' · '));}
+    append('Stream timeout (ms)',data.stream.movieTimeoutMs+' / '+data.stream.seriesTimeoutMs);
+    const c=data.counters;
+    append('Home cache trên đĩa', (c['home.disk_hit']||0)+' hit / '+(c['home.miss']||0)+' miss');
+    for(const [name,v] of Object.entries(data.latency))append(name,'p50 '+v.p50+' ms · p95 '+v.p95+' ms · '+v.count+' lượt · '+v.errors+' lỗi');
+    for(const [name,v] of Object.entries(c))append(name,v);
+  } catch(error){$('performance-summary').textContent=error.message;}
+}
+$('performance-refresh').addEventListener('click',()=>loadPerformance());
 function navigate(page, push=true) {
   if(!document.querySelector('[data-nav="'+page+'"]')) page='preferences';
   if(!token && ['preview','install'].includes(page)) page='preferences';
@@ -188,6 +205,7 @@ function navigate(page, push=true) {
   $('save').hidden=!['preferences','genres','library','sync'].includes(page);
   if(push) {const url=new URL(location.href);url.searchParams.set('page',page);history.replaceState(null,'',url);}
   if(page==='preview' && !previewLoaded && library) void preview();
+  if(page==='performance' && library) void loadPerformance();
 }
 for(const button of document.querySelectorAll('[data-nav]')) button.addEventListener('click',()=>navigate(button.dataset.nav));
 navigate('preferences',false);

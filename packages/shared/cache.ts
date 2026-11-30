@@ -18,6 +18,8 @@ export class TtlCache<T> {
     return entry.value;
   }
 
+  delete(key: string): void { this.entries.delete(key); }
+
   set(key: string, value: T, ttlMs = this.ttlMs): void {
     this.entries.delete(key);
     while (this.entries.size >= this.maxEntries) {

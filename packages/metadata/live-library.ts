@@ -1,6 +1,7 @@
 import type { Title, MediaType, Profile, EpisodeAirDate } from '../shared/types.js';
 import { feedPreferences, platformPriority, LANGUAGES, GENRES } from '../shared/preferences.js';
 import { TtlCache } from '../shared/cache.js';
+import { currentPriority, withPriority } from '../shared/performance.js';
 import { TmdbClient, UpstreamUnavailable } from './tmdb.js';
 import type { TvdbClient } from './tvdb.js';
 import { showCountries } from '../recommendation/views.js';
@@ -66,12 +67,12 @@ function episodeDate(value: any): EpisodeAirDate | undefined {
   return { date: value.air_date, season: value.season_number, episode: value.episode_number };
 }
 
-export interface CandidateBatch { more?: boolean; titles: Title[]; revision: string; source: 'tmdb' | 'fixtures' }
-export interface DiscoverBatch { titles: Title[]; more: boolean }
+export interface CandidateBatch { more?: boolean; titles: Title[]; revision: string; source: 'tmdb' | 'fixtures'; nextOffset?: number }
+export interface DiscoverBatch { titles: Title[]; more: boolean; nextOffset?: number }
 export interface LibrarySource {
   homeCandidates?(profile: Profile, type: MediaType, catalog: CatalogId): Promise<CandidateBatch>;
   searchPage?(query: string, region: string, type?: MediaType, page?: number): Promise<DiscoverBatch>;
-  discoverPage?(profile: Profile, type: MediaType, catalog: CatalogId, page: number, genre?: string, country?: string): Promise<DiscoverBatch>;
+  discoverPage?(profile: Profile, type: MediaType, catalog: CatalogId, page: number, genre?: string, country?: string, sliceOffset?: number): Promise<DiscoverBatch>;
   readonly mode: 'tmdb' | 'fixtures' | 'unconfigured';
   candidates(profile: Profile, type: MediaType, catalog: CatalogId, filters?: Pick<CatalogQuery, 'genre'>): Promise<CandidateBatch>;
   resolve(id: string, type?: MediaType, region?: string): Promise<Title | undefined>;
@@ -181,10 +182,10 @@ export class LiveLibrary implements LibrarySource {
     return { titles: titles.filter((t): t is Title => Boolean(t)), more: page < Math.min(data?.total_pages ?? 1, 500) };
   }
 
-  async discoverPage(profile: Profile, type: MediaType, catalog: CatalogId, page: number, genre?: string, country?: string): Promise<DiscoverBatch> {
+  async discoverPage(profile: Profile, type: MediaType, catalog: CatalogId, page: number, genre?: string, country?: string, sliceOffset?: number): Promise<DiscoverBatch> {
     if (catalog !== 'tv-shows' && catalog !== 'gameshow' && catalog !== 'animation') {
-      const batch = await this.candidates(profile, type, catalog, { genre }, page);
-      return { titles: batch.titles, more: Boolean(batch.more) };
+      const batch = await this.candidates(profile, type, catalog, { genre }, page, sliceOffset);
+      return { titles: batch.titles, more: Boolean(batch.more), nextOffset:batch.nextOffset };
     }
     const media = type === 'movie' ? 'movie' : 'tv';
     const selectedGenre = genre && (type === 'movie' ? genreIds[genre] : tvGenres(genre));
@@ -202,11 +203,18 @@ export class LiveLibrary implements LibrarySource {
       const row = list?.results?.[i];
       if (Number.isInteger(row?.id) && !row.adult) ids.add(row.id);
     }
-    const titles = await Promise.all([...ids].map(id => this.detail(id, type, feedPreferences(profile).region)));
+    const allIds=[...ids];
+    const selected=sliceOffset===undefined?allIds:allIds.slice(sliceOffset,sliceOffset+20);
+    const nextOffset=sliceOffset!==undefined && sliceOffset+selected.length<allIds.length ? sliceOffset+selected.length : undefined;
+    const titles:Title[]=[];
+    for(let i=0;i<selected.length;i+=4){
+      const batch=await Promise.all(selected.slice(i,i+4).map(id=>this.detail(id,type,feedPreferences(profile).region)));
+      titles.push(...batch.filter((t):t is Title=>Boolean(t)));
+    }
     return {
       titles: titles.filter((t): t is Title => Boolean(t && (!genre || t.genres.includes(genre))
         && (!['tv-shows','gameshow'].includes(catalog) || countries.some(c => c && t.originCountries?.includes(c))))),
-      more: lists.some(list => page < Math.min(list?.total_pages ?? 1, 500)),
+      nextOffset,more: nextOffset!==undefined || lists.some(list => page < Math.min(list?.total_pages ?? 1, 500)),
     };
   }
 
@@ -214,7 +222,7 @@ export class LiveLibrary implements LibrarySource {
     return this.candidates(profile, type, catalog, {}, -1);
   }
 
-  async candidates(profile: Profile, type: MediaType, catalog: CatalogId, filters: Pick<CatalogQuery, 'genre'> = {}, round = 0): Promise<CandidateBatch> {
+  async candidates(profile: Profile, type: MediaType, catalog: CatalogId, filters: Pick<CatalogQuery, 'genre'> = {}, round = 0, sliceOffset?: number): Promise<CandidateBatch> {
     const prefs = feedPreferences(profile);
     const pool = catalog === 'because' || catalog === 'top' ? 'recommended' : catalog;
     const usesOrigins = pool === 'recommended' || pool === 'gems';
@@ -226,6 +234,7 @@ export class LiveLibrary implements LibrarySource {
       type, pool, round, prefs.region, usesPlatforms ? [...prefs.platforms].sort() : [],
       usesGenres ? [...profile.genres].sort() : [], filters.genre,
       usesOrigins ? origins : [], usesLanguages ? [...prefs.preferredLanguages].sort() : [],
+      ...(sliceOffset===undefined?[]:['slice',sliceOffset]),
     ]);
     let cached = this.rows.get(key);
     if (!cached && this.store) {
@@ -244,7 +253,8 @@ export class LiveLibrary implements LibrarySource {
     if (!task) {
       if (usable && this.refreshing >= MAX_BACKGROUND_REFRESHES) return usable.batch;
       if (usable) this.refreshing++;
-      task = this.load(profile, type, pool, filters, round).then(async batch => {
+      const load = () => this.load(profile, type, pool, filters, round, sliceOffset);
+      task = (usable ? withPriority('background', load) : load()).then(async batch => {
         const refreshedAt = this.now().getTime();
         const snapshot = { batch: { ...batch, revision: String(refreshedAt) }, refreshedAt };
         this.rows.set(key, snapshot);
@@ -260,13 +270,13 @@ export class LiveLibrary implements LibrarySource {
       });
       this.pending.set(key, task);
     }
-    if (!usable) return task;
+    if (!usable || currentPriority()==='background') return task;
     // A client opening Home receives the last catalog while one refresh runs.
     void task.catch(() => {});
     return usable.batch;
   }
 
-  private async load(profile: Profile, type: MediaType, catalog: CatalogId, filters: Pick<CatalogQuery, 'genre'> = {}, round = 0): Promise<CandidateBatch> {
+  private async load(profile: Profile, type: MediaType, catalog: CatalogId, filters: Pick<CatalogQuery, 'genre'> = {}, round = 0, sliceOffset?: number): Promise<CandidateBatch> {
     const prefs = feedPreferences(profile);
     const origins = [...prefs.preferredOrigins].sort();
     const genres = [...profile.genres].sort();
@@ -383,8 +393,9 @@ export class LiveLibrary implements LibrarySource {
       .filter(row => row && row.adult !== true && Number.isInteger(row.id)).map(row => row.id))];
     // First Home response hydrates a small, interleaved pool. The full first round
     // remains available on scroll; no source page is skipped.
-    const ids = allIds.slice(0, round < 0 ? 16 : round ? undefined : 40);
-    if (ids.length < allIds.length && round < 0) more = true;
+    const ids = sliceOffset===undefined ? allIds.slice(0, round < 0 ? 16 : round ? undefined : 40) : allIds.slice(sliceOffset,sliceOffset+20);
+    const nextOffset=sliceOffset!==undefined && sliceOffset+ids.length<allIds.length ? sliceOffset+ids.length : undefined;
+    if ((ids.length < allIds.length && round < 0) || nextOffset!==undefined) more = true;
     const titles: Title[] = [];
     // Yield between chunks rather than placing dozens of detail calls from one
     // row ahead of every other Home row in the global TMDB queue.
@@ -403,7 +414,7 @@ export class LiveLibrary implements LibrarySource {
       .filter(t => !catalog.startsWith('anime') || t.isAnime)
       .filter(t => !filters.genre || t.genres.includes(filters.genre));
     return {
-      more, titles: filtered.map(t => catalog === 'trending' ? { ...t, weeklyTrend: 1 - ids.indexOf(t.tmdbId!) / Math.max(1, ids.length) } : t),
+      more, nextOffset, titles: filtered.map(t => catalog === 'trending' ? { ...t, weeklyTrend: 1 - ids.indexOf(t.tmdbId!) / Math.max(1, ids.length) } : t),
       revision: `${today}:${Math.floor(this.now().getTime() / 1_800_000)}`, source: 'tmdb',
     };
   }

@@ -1,4 +1,5 @@
 import { TtlCache } from '../shared/cache.js';
+import { currentPriority, PriorityScheduler } from '../shared/performance.js';
 
 interface SeriesInfo { imdb?: string; tags: string[] }
 interface Named { name?: string }
@@ -14,8 +15,7 @@ export class TvdbClient {
   private readonly pending = new Map<number | string, Promise<SeriesInfo | undefined>>();
   private token?: Promise<string>;
   private retryAt = 0;
-  private active = 0;
-  private readonly queue: (() => void)[] = [];
+  private readonly scheduler = new PriorityScheduler(3, 80, 8000);
 
   constructor(private readonly key: string, private readonly pin?: string, private readonly fetcher: typeof fetch = fetch) {}
 
@@ -36,15 +36,13 @@ export class TvdbClient {
     if (cached) return cached;
     if (Date.now() < this.retryAt) return undefined;
     const pending = this.pending.get(id);
-    if (pending) return pending;
-    const task = this.load(id).finally(() => this.pending.delete(id));
+    if (pending) { this.scheduler.promote(String(id), currentPriority()); return pending; }
+    const task = this.scheduler.run(String(id), currentPriority(), () => this.load(id)).catch(()=>undefined).finally(() => this.pending.delete(id));
     this.pending.set(id, task);
     return task;
   }
 
   private async load(id: number | string) {
-    if (this.active >= 3) await new Promise<void>(resolve => this.queue.push(resolve));
-    else this.active++;
     try {
       if (Date.now() < this.retryAt) return undefined;
       this.token ??= this.request('login', {
@@ -75,9 +73,6 @@ export class TvdbClient {
     } catch {
       this.retryAt = Date.now() + 60_000;
       return undefined;
-    } finally {
-      const next = this.queue.shift();
-      if (next) next(); else this.active--;
     }
   }
 }

@@ -12,6 +12,7 @@ export interface Config {
   tvdbKey?: string;
   tvdbPin?: string;
   demoMode: boolean;
+  homeWarm?: boolean;
   hubProfileId?: string;
   streamManifest?: string;
   streamConfigure?: string;
@@ -34,6 +35,7 @@ export function loadConfig(env = process.env): Config {
   const streamTimeoutMs = Number(env.STREAM_TIMEOUT_MS || 12000);
   if (!Number.isInteger(streamTimeoutMs) || streamTimeoutMs < 1000 || streamTimeoutMs > 30000) throw new Error('Invalid STREAM_TIMEOUT_MS');
   return {
+    homeWarm: env.HOME_WARM !== 'false',
     hubProfileId: env.HUB_PROFILE_ID?.trim() || undefined,
     streamManifest: env.AIOSTREAMS_MANIFEST_URL || undefined,
     streamConfigure: env.AIOSTREAMS_CONFIGURE_URL ? httpUrl(env.AIOSTREAMS_CONFIGURE_URL).href : undefined,

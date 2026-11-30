@@ -1,4 +1,5 @@
 import { TtlCache } from '../../../packages/shared/cache.js';
+import { AdaptiveTimeout, PerformanceMetrics } from '../../../packages/shared/performance.js';
 
 export type Channel = { id: string; name: string; group: 'f1' | 'live'; url: string; poster?: string };
 type Stream = Record<string, unknown>;
@@ -26,7 +27,9 @@ export class StreamBridge {
   private cooldownUntil = 0;
   private active = 0;
   private readonly base?: URL;
-  constructor(manifest?: string, private readonly timeoutMs = 12_000, private readonly fetcher: typeof fetch = fetch) {
+  private readonly timeout:AdaptiveTimeout;
+  constructor(manifest?: string, private readonly timeoutMs = 12_000, private readonly fetcher: typeof fetch = fetch, private readonly metrics = new PerformanceMetrics()) {
+    this.timeout=new AdaptiveTimeout(timeoutMs,Math.ceil(timeoutMs*.8),timeoutMs);
     if (manifest) {
       const url = httpUrl(manifest, true);
       if (!url.pathname.endsWith('/manifest.json') || url.search) throw new Error('AIOSTREAMS_MANIFEST_URL must end in /manifest.json');
@@ -34,19 +37,23 @@ export class StreamBridge {
     }
   }
   get enabled() { return Boolean(this.base); }
+  stats() {return {enabled:this.enabled,active:this.active,movieTimeoutMs:this.timeout.budget('movie'),seriesTimeoutMs:this.timeout.budget('series'),capMs:this.timeoutMs};}
   async get(type: string, id: string): Promise<Stream[]> {
     if (!this.base || !validMedia(type, id)) return [];
     const key = type + ':' + id;
     const cached = this.cache.get(key);
-    if (cached) return cached;
+    if (cached) {this.metrics.increment('stream.cache_hit');return cached;}
     const pending = this.pending.get(key);
-    if (pending) return pending;
-    if (this.active >= 6 || Date.now() < this.cooldownUntil) return [];
+    if (pending) {this.metrics.increment('stream.coalesced');return pending;}
+    if (this.active >= 6 || Date.now() < this.cooldownUntil) {this.metrics.increment('stream.cooldown_or_capacity');return [];}
+    this.metrics.increment('stream.miss');
     this.active++;
     const task = (async () => {
+      const start=performance.now(); const signal=AbortSignal.timeout(this.timeout.budget(type));
+      let outcome:'success'|'timeout'|'error'='error';let validResponse=false;
       try {
         const url = new URL('stream/' + type + '/' + encodeURIComponent(id) + '.json', this.base);
-        const response = await this.fetcher(url, { signal: AbortSignal.timeout(this.timeoutMs), redirect: 'error', headers: { accept: 'application/json' } });
+        const response = await this.fetcher(url, { signal, redirect: 'error', headers: { accept: 'application/json' } });
         if (!response.ok) { if (response.status === 429 || response.status >= 500) this.cooldownUntil = Date.now() + 3000; return []; }
         // Bound the untrusted response even when Content-Length is missing.
         const reader = response.body?.getReader();
@@ -65,9 +72,12 @@ export class StreamBridge {
         const data = JSON.parse(Buffer.concat(chunks).toString('utf8'));
         if (!Array.isArray(data.streams)) return [];
         const streams = data.streams.filter((stream: unknown) => stream && typeof stream === 'object' && !Array.isArray(stream)).slice(0, 150) as Stream[];
-        if (streams.length) this.cache.set(key, streams);
+        validResponse=true;
+        if (streams.length) {this.cache.set(key, streams);outcome='success';}
+        else this.metrics.increment('stream.empty');
         return streams;
-      } catch { this.cooldownUntil = Date.now() + 3000; return []; }
+      } catch { if(signal.aborted)outcome='timeout'; this.cooldownUntil = Date.now() + 3000; return []; }
+      finally {const ms=performance.now()-start;this.timeout.observe(type,ms,outcome);this.metrics.record('stream.'+type,ms,!validResponse);}
     })().finally(() => { this.pending.delete(key); this.active--; });
     this.pending.set(key, task);
     return task;
