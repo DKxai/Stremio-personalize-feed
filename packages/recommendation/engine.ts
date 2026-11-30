@@ -18,14 +18,26 @@ const features = (title: Title) => ({
   keywords: new Set(title.keywords),
 });
 
-type Features = ReturnType<typeof features>;
+type Features = ReturnType<typeof features> & { signature: string };
+// Stable content signatures allow reuse across profile versions and catalog batches.
+const featureCache = new TtlCache<Features>(1800, 3_600_000);
+const affinityCache = new TtlCache<number>(12000, 3_600_000);
+function reusableFeatures(title: Title): Features {
+  const signature=JSON.stringify([title.genres,title.cast,title.directors,title.keywords]);
+  const cached=featureCache.get(signature); if(cached) return cached;
+  const value={...features(title),signature}; featureCache.set(signature,value); return value;
+}
+function affinity(a:Features,b:Features) {
+  const key=JSON.stringify(a.signature < b.signature ? [a.signature,b.signature] : [b.signature,a.signature]);
+  const cached=affinityCache.get(key); if(cached!==undefined) return cached;
+  const score=.50*overlap(a.genres,b.genres)+.25*overlap(a.people,b.people)+.25*overlap(a.keywords,b.keywords);
+  affinityCache.set(key,score); return score;
+}
 
 function bestMatch(candidate: Features, seeds: Features[]): number {
   let best = 0;
   for (const seed of seeds) {
-    const score = 0.50 * overlap(candidate.genres, seed.genres)
-      + 0.25 * overlap(candidate.people, seed.people)
-      + 0.25 * overlap(candidate.keywords, seed.keywords);
+    const score = affinity(candidate,seed);
     best = Math.max(best, score);
   }
   return best;
@@ -67,7 +79,7 @@ export class RecommendationEngine {
     const savedIds = new Set(profile.saved);
     const dislikedIds = new Set(profile.dislikes);
     const blocked = new Set([...seedIds, ...dislikedIds]);
-    const seedFeatures = seeds.map(title => ({ id: title.id, values: features(title) }));
+    const seedFeatures = seeds.map(title => ({ id: title.id, values: reusableFeatures(title) }));
     const selectSeeds = (ids: Set<string>, skipDisliked = false) => seedFeatures
       .filter(seed => ids.has(seed.id) && (!skipDisliked || !dislikedIds.has(seed.id)))
       .map(seed => seed.values);
@@ -112,7 +124,7 @@ export class RecommendationEngine {
       }))
       .filter(({ age, platform }) => platform >= 0 && (catalog === 'anime-upcoming' || age >= 0) && (!window || (age >= window[0] && age <= window[1])))
       .map(({ title, age, platform, airDate }) => {
-        const candidate = features(title);
+        const candidate = reusableFeatures(title);
         const genre = overlap(preferredGenres, candidate.genres);
         const match = catalog === 'because' || catalog === 'genres' ? 0 : Math.max(0,
           0.6 * genre + 0.4 * bestMatch(candidate, positives) + 0.18 * bestMatch(candidate, viewing)
