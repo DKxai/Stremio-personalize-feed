@@ -66,6 +66,13 @@ export class FeedService {
     if(store && library.mode === 'tmdb') this.home = new HomeSnapshots(store,metrics,now);
   }
   async close() { await this.home?.close(); }
+  async warm(profile:Profile,type:MediaType,catalog:CatalogId) {
+    if(!this.home) return undefined;
+    const identity={profile,type,catalog}; const key=homeKey(identity,this.now());
+    const existing=this.discovery.get(key);
+    if(existing?.loading || (existing?.lastPageAt!==undefined && this.now()-existing.lastPageAt<120_000)) return undefined;
+    return this.page(profile,type,catalog,{skip:0});
+  }
   private newList(snapshot?: HomeSnapshot): DiscoveryList {
     return { titles: snapshot ? [...snapshot.titles] : [], ids: new Set(snapshot?.titles.map(t=>t.id)), nextPage:snapshot?.nextPage??0, finished:snapshot?.finished??false, revision:++this.revision, materializedAt:snapshot?.generatedAt, firstCount:snapshot?Math.min(30,snapshot.titles.length):undefined, persisted:Boolean(snapshot) };
   }

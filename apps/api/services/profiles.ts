@@ -40,6 +40,11 @@ export class ProfileService {
     return task;
   }
 
+  async findById(id: string): Promise<Profile | null> {
+    const user=await this.db.user.findUnique({where:{id},select:{tokenHash:true}});
+    return user ? this.findByHash(user.tokenHash) : null;
+  }
+
   private async findByHash(hash: string): Promise<Profile | null> {
     const head = await this.db.user.findUnique({ where: { tokenHash: hash }, select: { id: true, version: true } });
     if (!head) return null;

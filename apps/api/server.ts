@@ -13,6 +13,8 @@ import { MetadataStore } from '../../packages/metadata/store.js';
 import { TmdbClient } from '../../packages/metadata/tmdb.js';
 import { CommunitySignals } from '../../packages/recommendation/community.js';
 import { FeedService } from './services/feed.js';
+import { HomeWarmer } from './services/home-warmer.js';
+import { PerformanceMetrics, withPriority } from '../../packages/shared/performance.js';
 import { StreamBridge } from './services/stream.js';
 import { createCinemetaProvider, type MetadataProvider } from '../../packages/metadata/cinemeta.js';
 import { createManifest } from '../addon/manifest.js';
@@ -62,12 +64,14 @@ export async function buildServer(db: PrismaClient, config: Config, metadata: Me
   });
   const profiles = new ProfileService(db);
   const store = new MetadataStore(db);
-  const library = libraryOverride || ((config.tmdbToken || config.tmdbApiKey)
-    ? new LiveLibrary(new TmdbClient({ token: config.tmdbToken, apiKey: config.tmdbApiKey }, store), store, undefined,
-      config.tvdbKey ? new TvdbClient(config.tvdbKey, config.tvdbPin) : undefined)
+  const metrics=new PerformanceMetrics();
+  const tmdb=!libraryOverride && (config.tmdbToken || config.tmdbApiKey) ? new TmdbClient({ token: config.tmdbToken, apiKey: config.tmdbApiKey }, store, fetch, metrics) : undefined;
+  const library = libraryOverride || (tmdb
+    ? new LiveLibrary(tmdb, store, undefined, config.tvdbKey ? new TvdbClient(config.tvdbKey, config.tvdbPin) : undefined)
     : config.demoMode ? new FixtureLibrary() : new UnconfiguredLibrary());
-  const feed = new FeedService(library, new CommunitySignals(db));
-  const streams = new StreamBridge(config.streamManifest, config.streamTimeoutMs);
+  const feed = new FeedService(library, new CommunitySignals(db), Date.now, store, metrics);
+  const warmer=new HomeWarmer(feed,id=>profiles.findById(id),metadata,metrics,config.hubProfileId,Boolean(tmdb && config.homeWarm!==false));
+  const streams = new StreamBridge(config.streamManifest, config.streamTimeoutMs, fetch, metrics);
   const channels = config.channels ?? [];
   const channelById = new Map(channels.map(channel => [channel.id, channel]));
   const ownsHub = (profile: Profile) => Boolean(config.hubProfileId && profile.id === config.hubProfileId);
@@ -93,9 +97,10 @@ export async function buildServer(db: PrismaClient, config: Config, metadata: Me
   await store.prune();
   const maintenance = setInterval(() => { void store.prune().catch(() => app.log.error('Cache maintenance failed')); }, 1_800_000);
   maintenance.unref();
-  app.addHook('onClose', async () => clearInterval(maintenance));
+  app.addHook('onReady',async()=>warmer.start());
+  app.addHook('onClose', async () => {clearInterval(maintenance);tmdb?.close();await warmer.close();await feed.close();});
   const validateFavorites = async (ids: string[], region: string) => {
-    const resolved = await Promise.all(ids.map(id => library.resolve(id, undefined, region)));
+    const resolved = await withPriority('interactive',()=>Promise.all(ids.map(id => library.resolve(id, undefined, region))));
     if (resolved.some(t => !t)) throw httpError(400, 'Không tìm thấy IMDb ID trong nguồn metadata.');
     return Object.fromEntries(resolved.filter(Boolean).map(t => [t!.id, t!.type]));
   };
@@ -132,7 +137,7 @@ export async function buildServer(db: PrismaClient, config: Config, metadata: Me
 
   app.get('/health', async () => {
     await db.$queryRaw`SELECT 1`;
-    return { status: 'ok', version: '0.5.1', metadata: library.mode, feedReady: library.mode === 'tmdb', storage: config.storageMode };
+    return { status: 'ok', version: '0.6.0', build: 'personal-hub-home-v1', metadata: library.mode, feedReady: library.mode === 'tmdb', storage: config.storageMode };
   });
   app.get('/', async (_request, reply) => reply.redirect('/configure'));
   app.get('/configure', async (_request, reply) => reply.type('text/html').send(configureHtml));
@@ -156,9 +161,15 @@ export async function buildServer(db: PrismaClient, config: Config, metadata: Me
     const watched = request.body.watched ?? [];
     const types = await validateFavorites([...new Set([...favorites, ...watched])], prefs.region);
     const { token, profile } = await profiles.create(genres, favorites, prefs, watched, types);
-    return reply.code(201).send({ token, profile, ...links(token) });
+    warmer.touch(profile);return reply.code(201).send({ token, profile, ...links(token) });
   });
   app.get('/api/profile', async request => ({ profile: await authenticate(request.headers.authorization) }));
+  app.get('/api/performance',async request=>{
+    const profile=await authenticate(request.headers.authorization);
+    if(config.hubProfileId && !ownsHub(profile)) throw httpError(403,'Owner only');
+    const memory=process.memoryUsage();const cpu=process.cpuUsage();
+    return {build:'personal-hub-home-v1',uptimeSeconds:Math.round(process.uptime()),memory:{rssMb:Math.round(memory.rss/1048576),heapMb:Math.round(memory.heapUsed/1048576)},cpuSeconds:Math.round((cpu.user+cpu.system)/1e6),tmdb:tmdb?.stats(),stream:streams.stats(),warmer:warmer.stats(),...metrics.snapshot()};
+  });
   app.get('/api/hub', async request => {
     const profile = await authenticate(request.headers.authorization);
     if (!ownsHub(profile)) return { streamEnabled: false, channelCount: 0, f1Count: 0 };
@@ -173,7 +184,7 @@ export async function buildServer(db: PrismaClient, config: Config, metadata: Me
     const prefs = feedPreferences({ ...profile, ...request.body });
     const types = await validateFavorites(favorites, prefs.region);
     await profiles.update(profile.id, genres, favorites, prefs, types);
-    return { profile: await authenticate(request.headers.authorization) };
+    const updated=await authenticate(request.headers.authorization); warmer.touch(updated); return { profile: updated };
   });
   app.post<{ Body: { mediaId: string; kind: 'like' | 'dislike' | 'watched' | 'unwatched' | 'unlike' | 'undislike' | 'save' | 'unsave' | 'clear' } }>('/api/interactions', {
     schema: { body: {
@@ -189,7 +200,7 @@ export async function buildServer(db: PrismaClient, config: Config, metadata: Me
     const type = types[request.body.mediaId]!;
     if (request.body.kind === 'save' || request.body.kind === 'unsave') await profiles.libraryEvent(profile.id, type, request.body.mediaId, { action: request.body.kind === 'save' ? 'libraryAdd' : 'libraryRemove', videoIds: [] }, 'manual');
     else await profiles.interact(profile.id, request.body.mediaId, request.body.kind, type);
-    return { profile: await authenticate(request.headers.authorization) };
+    const updated=await authenticate(request.headers.authorization); warmer.touch(updated); return { profile: updated };
   });
 
   app.get<{ Querystring: { q: string; region?: string } }>('/api/search', {
@@ -197,7 +208,7 @@ export async function buildServer(db: PrismaClient, config: Config, metadata: Me
     schema: { querystring: { type: 'object', required: ['q'], additionalProperties: false, properties: {
       q: { type: 'string', minLength: 2, maxLength: 80 }, region: { type: 'string', enum: REGIONS },
     } } },
-  }, async request => ({ titles: await library.search(request.query.q, request.query.region || 'US') }));
+  }, async request => ({ titles: await withPriority('interactive',()=>library.search(request.query.q, request.query.region || 'US')) }));
   app.get('/api/favorites', async request => {
     const profile = await authenticate(request.headers.authorization);
     return { titles: (await Promise.all(profile.favorites.map(id => library.resolve(id, undefined, feedPreferences(profile).region)))).filter(Boolean) };
@@ -205,7 +216,7 @@ export async function buildServer(db: PrismaClient, config: Config, metadata: Me
 
   app.get('/manifest.json', async () => createManifest(false));
   app.get<{ Params: { token: string } }>('/:token/manifest.json', async request => {
-    return configuredManifest(await fromPath(request.params.token));
+    const profile=await fromPath(request.params.token);warmer.touch(profile);return configuredManifest(profile);
   });
   // Use the raw extra segment: Fastify has already percent-decoded params,
   // which would turn encoded ampersands/plus signs in film names into delimiters.
@@ -223,13 +234,24 @@ export async function buildServer(db: PrismaClient, config: Config, metadata: Me
     if (query.genre && ['pf-saved','pf-watched','pf-search'].includes(params.id)) throw httpError(400, 'This catalog does not accept genre');
     // Avoid constructing and validating an SDK manifest for each parallel Home row.
     const id = params.id.slice(3) as CatalogId | 'search';
-    return { metas: (await feed.page(profile, params.type, id, query)).map(toMetaPreview), cacheMaxAge: 0 };
+    warmer.touch(profile);
+    const type=params.type;
+    const priority=query.search || query.genre || query.skip>0 ? 'interactive' : 'home';
+    const titles=await withPriority(priority,()=>feed.page(profile,type,id,query));
+    return { metas: titles.map(toMetaPreview), cacheMaxAge: 0 };
   };
   const serveCatalog = async (request: FastifyRequest<{ Params: CatalogParams }>, reply: FastifyReply) => {
     const started = performance.now();
-    const catalog = await catalogHandler({ ...request.params, extra: request.params.extra ? rawExtra(request) : undefined });
-    reply.header('Server-Timing', `catalog;dur=${(performance.now() - started).toFixed(1)}`);
-    return catalog;
+    let failed=true;
+    try {
+      const catalog = await catalogHandler({ ...request.params, extra: request.params.extra ? rawExtra(request) : undefined });
+      failed=false;return catalog;
+    } finally {
+      const elapsed=performance.now()-started;
+      const label=request.params.extra?'catalog.filtered_or_scroll':'catalog.home';
+      metrics.record(label,elapsed,failed);
+      reply.header('Server-Timing', `catalog;dur=${elapsed.toFixed(1)}`);
+    }
   };
   const catalogOptions = {
     config: { rateLimit: {
@@ -277,7 +299,9 @@ export async function buildServer(db: PrismaClient, config: Config, metadata: Me
     }
     if ((type !== 'movie' && type !== 'series') || !/^tt[0-9]{7,10}$/.test(id)) throw httpError(404, 'Title not found');
     try {
-      return await createAddon(profile, feed, metadata).get('meta', type, id);
+      const started=performance.now();
+      try {return await withPriority('interactive',()=>createAddon(profile, feed, metadata).get('meta', type, id));}
+      finally {metrics.record('meta',performance.now()-started);}
     } catch { return { meta: null }; }
   });
   return app;
