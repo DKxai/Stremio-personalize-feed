@@ -47,7 +47,7 @@ interface DiscoveryList {
 }
 
 export class FeedService {
-  private readonly discovery = new TtlCache<DiscoveryList>(20, 30 * 60_000);
+  private readonly discovery = new TtlCache<DiscoveryList>(64, 30 * 60_000);
   private revision = 0;
   private readonly engine = new RecommendationEngine();
   private readonly signals = new TtlCache<ProfileSignals>(100, 300_000);
@@ -123,7 +123,7 @@ export class FeedService {
     };
     // Bound upstream work for stale offsets and exceptionally sparse filters.
     // Progress survives retries, including a failure while fetching a later batch.
-    let budget = 16;
+    let budget = home && skip === 0 ? 4 : 16;
     const required = home && skip === 0 ? 1 : skip + size;
     while (!state.finished && state.titles.length < required) {
       if (--budget < 0) {
@@ -178,15 +178,25 @@ export class FeedService {
     const theme = view.theme && animeThemes[view.theme];
     const window = view.releaseBand && releaseWindow(view.releaseBand);
     const today = vietnamDate(new Date());
-    const eligible = (title: Title) => (id !== 'tv-shows' || title.originCountries?.some(code =>
+    const eligible = (title: Title) => (!['tv-shows','gameshow'].includes(id) || title.originCountries?.some(code =>
       view.country ? code === view.country : ['GB', 'JP', 'KR', 'CN'].includes(code))) && (!theme || [...title.genres, ...title.keywords].some(value => theme.test(value)))
       && (!window || inReleaseWindow(latestRelease(title, today), ...window, today));
+    const quick = Boolean(this.library.homeCandidates && !query.genre && ['recommended', 'anime', 'gems', 'lang-ko', 'lang-en', 'lang-ja', 'lang-zh', 'korean', 'japanese', 'chinese'].includes(id));
     return this.paginate(key, query.skip, DISCOVERY_PAGE_SIZE, async state => {
+      if (quick && state.nextPage === 0) {
+        const [batch, signals] = await Promise.all([
+          this.library.homeCandidates!(profile, type, id),
+          this.profileSignals(profile),
+        ]);
+        const titles = this.engine.recommend(profile, type, id, batch.titles.filter(eligible),
+          signals.seeds, 'home/' + state.revision + '/' + batch.revision, signals.community);
+        return { titles, more: Boolean(batch.more) };
+      }
       if (!this.library.discoverPage || (id === 'recommended' && state.nextPage === 0)) {
         const titles = await this.recommend(profile, type, id, { skip: 0, genre: view.genre });
         return { titles: titles.filter(eligible), more: Boolean(this.library.discoverPage) };
       }
-      const page = id === 'recommended' ? state.nextPage : state.nextPage + 1;
+      const page = quick || id === 'recommended' ? state.nextPage : state.nextPage + 1;
       const [source, signals] = await Promise.all([
         this.library.discoverPage(profile, type, id, page, view.genre, view.country), this.profileSignals(profile),
       ]);

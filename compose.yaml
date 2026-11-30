@@ -11,6 +11,11 @@ services:
       TVDB_PIN: ${TVDB_PIN:-}
       DEMO_MODE: ${DEMO_MODE:-false}
       REGISTRATION_KEY: ${REGISTRATION_KEY:-}
+      HUB_PROFILE_ID: ${HUB_PROFILE_ID:-}
+      AIOSTREAMS_MANIFEST_URL: ${AIOSTREAMS_MANIFEST_URL:-}
+      AIOSTREAMS_CONFIGURE_URL: ${AIOSTREAMS_CONFIGURE_URL:-}
+      STREAM_TIMEOUT_MS: ${STREAM_TIMEOUT_MS:-12000}
+      LIVE_CHANNELS_JSON: ${LIVE_CHANNELS_JSON:-[]}
     volumes:
       - feed-data:/app/data
     restart: unless-stopped

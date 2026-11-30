@@ -43,7 +43,7 @@ test('health, onboarding assets, unconfigured manifest and CORS work', async () 
   assert.match((await app.inject('/assets/configure.js')).body, /api\/profiles/);
   const response = await app.inject('/manifest.json');
   const manifest = response.json();
-  assert.equal(manifest.catalogs.length, 25);
+  assert.equal(manifest.catalogs.length, 26);
   assert.equal(manifest.behaviorHints.configurationRequired, true);
   assert.equal(response.headers['access-control-allow-origin'], '*');
   assert(!manifest.resources.includes('stream'));
@@ -68,7 +68,7 @@ test('create two isolated profiles and store only a token hash', async () => {
 test('every catalog serves valid IMDb previews for both types', async () => {
   for (const type of ['movie', 'series']) for (const { id } of CATALOGS) {
     const filters: Record<string, string> = { languages: 'Tiếng Anh', origins: 'Nhật Bản', library: 'Đã xem' };
-    if ((id === 'languages' && type === 'series') || (id === 'tv-shows' && type === 'movie')) continue;
+    if ((id === 'languages' && type === 'series') || (['tv-shows','gameshow'].includes(id) && type === 'movie')) continue;
     const filter = filters[id] ? '/' + new URLSearchParams({ genre: filters[id] }) : '';
     const response = await app.inject(catalog(id, type, filter));
     assert.equal(response.statusCode, 200, response.body);
@@ -225,4 +225,25 @@ test('repeated parallel Home loads behind one IP have their own catalog budget',
     assert(Number(other.headers['x-ratelimit-remaining']) >= 358);
     assert.equal((await isolated.inject('/health')).statusCode, 200);
   } finally { await isolated.close(); }
+});
+
+test('optional hub exposes only configured channel groups and authenticated playback', async () => {
+  const channel = { id: 'pf-tv-official', name: 'Official test', group: 'f1' as const, url: 'https://example.com/live.m3u8' };
+  const hub = await buildServer(db, { ...config, hubProfileId: userId, channels: [channel] });
+  try {
+    const manifest = (await hub.inject('/' + token + '/manifest.json')).json();
+    assert(manifest.types.includes('tv'));
+    assert(manifest.catalogs.some((c: { id: string }) => c.id === 'pf-f1'));
+    assert(!manifest.catalogs.some((c: { id: string }) => c.id === 'pf-live'));
+    const tv = '/' + token;
+    assert.equal((await hub.inject(tv + '/catalog/tv/pf-f1.json')).json().metas[0].id, channel.id);
+    assert.equal((await hub.inject(tv + '/meta/tv/' + channel.id + '.json')).json().meta.name, channel.name);
+    assert.equal((await hub.inject(tv + '/stream/tv/' + channel.id + '.json')).json().streams[0].url, channel.url);
+    assert.equal((await hub.inject('/' + 'x'.repeat(43) + '/stream/tv/' + channel.id + '.json')).statusCode, 401);
+    assert.equal((await hub.inject('/api/hub')).statusCode, 401);
+    assert.equal((await hub.inject({ url: '/api/hub', headers: authorization() })).json().f1Count, 1);
+    assert(!(await hub.inject('/' + otherToken + '/manifest.json')).json().types.includes('tv'));
+    assert.equal((await hub.inject('/' + otherToken + '/stream/tv/' + channel.id + '.json')).statusCode, 404);
+    assert.equal((await hub.inject({ url: '/api/hub', headers: { authorization: 'Bearer ' + otherToken } })).json().f1Count, 0);
+  } finally { await hub.close(); }
 });

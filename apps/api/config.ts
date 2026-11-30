@@ -1,3 +1,5 @@
+import { httpUrl, parseChannels, type Channel } from './services/stream.js';
+
 export interface Config {
   port: number;
   host: string;
@@ -10,6 +12,11 @@ export interface Config {
   tvdbKey?: string;
   tvdbPin?: string;
   demoMode: boolean;
+  hubProfileId?: string;
+  streamManifest?: string;
+  streamConfigure?: string;
+  streamTimeoutMs?: number;
+  channels?: Channel[];
 }
 
 export function loadConfig(env = process.env): Config {
@@ -24,7 +31,13 @@ export function loadConfig(env = process.env): Config {
   }
   const storageMode = env.STORAGE_MODE ?? 'persistent';
   if (!['persistent', 'ephemeral'].includes(storageMode)) throw new Error('Invalid STORAGE_MODE');
+  const streamTimeoutMs = Number(env.STREAM_TIMEOUT_MS || 12000);
+  if (!Number.isInteger(streamTimeoutMs) || streamTimeoutMs < 1000 || streamTimeoutMs > 30000) throw new Error('Invalid STREAM_TIMEOUT_MS');
   return {
+    hubProfileId: env.HUB_PROFILE_ID?.trim() || undefined,
+    streamManifest: env.AIOSTREAMS_MANIFEST_URL || undefined,
+    streamConfigure: env.AIOSTREAMS_CONFIGURE_URL ? httpUrl(env.AIOSTREAMS_CONFIGURE_URL).href : undefined,
+    streamTimeoutMs, channels: parseChannels(env.LIVE_CHANNELS_JSON || '[]'),
     tvdbKey: env.TVDB_API_KEY, tvdbPin: env.TVDB_PIN,
     tmdbToken: env.TMDB_READ_ACCESS_TOKEN || '', tmdbApiKey: env.TMDB_API_KEY || '', demoMode: env.DEMO_MODE === 'true',
     port, host: env.HOST || '0.0.0.0', publicBaseUrl: url.origin,

@@ -34,19 +34,22 @@ export function catalogViews(preferences: Partial<FeedPreferences> = {}, hasHist
   function add(id: CatalogId, types: readonly MediaType[], home = true, options = genres) {
     for (const type of types) views.push({ id, type, name: catalogNames.get(id)!, home, options });
   }
-  add('recommended', both);
-  add('recent', both, true, Object.keys(releaseViews));
-  add('trending', both, true, PLATFORMS.filter(platform => prefs.platforms.includes(platform.id)).map(platform => platform.name));
+  const compact = prefs.homeExtras.includes('compact-home');
+  add('recommended', ['series', 'movie']);
+  if (prefs.preferAnime) add('anime-episodes', ['series']);
+  add('recent', ['series', 'movie'], true, Object.keys(releaseViews));
+  add('trending', ['series', 'movie'], true, PLATFORMS.filter(platform => prefs.platforms.includes(platform.id)).map(platform => platform.name));
   const languages = [...LANGUAGES].sort((a, b) =>
     Number(prefs.preferredLanguages.includes(b.id)) - Number(prefs.preferredLanguages.includes(a.id)));
-  for (const language of languages) add(`lang-${language.id}`, prefs.homeExtras.includes('regional-movies') ? ['series', 'movie'] : ['series']);
+  for (const language of languages) add(`lang-${language.id}`, prefs.homeExtras.includes('regional-movies') ? ['series', 'movie'] : ['series'], !compact || prefs.preferredLanguages.includes(language.id));
   add('tv-shows', ['series'], false, ['Tất cả', ...Object.keys(showCountries)]);
+  add('gameshow', ['series'], prefs.homeExtras.includes('gameshow-home'), ['Tất cả', ...Object.keys(showCountries)]);
   add('animation', both, false, ['Tất cả', ...genres.filter(g => g !== 'Animation')]);
-  add('anime-season', ['series']);
-  add('anime-episodes', ['series']);
+  add('anime-season', ['series'], !compact);
+  if (!prefs.preferAnime) add('anime-episodes', ['series'], !compact);
   add('anime', ['series'], true, [...Object.keys(animeViews), ...Object.keys(animeThemes), ...genres]);
-  add('anime', ['movie'], true, [...Object.keys(animeThemes), ...genres]);
-  add('gems', ['movie']);
+  add('anime', ['movie'], !compact, [...Object.keys(animeThemes), ...genres]);
+  add('gems', ['movie'], !compact);
   add('languages', ['movie'], false, Object.keys(languageViews));
   add('origins', both, false, Object.keys(originViews));
   add('library', both, false, Object.keys(libraryViews));
@@ -56,7 +59,7 @@ export function catalogViews(preferences: Partial<FeedPreferences> = {}, hasHist
 
 export function selectCatalog(profile: Profile, id: CatalogId, type: MediaType, option?: string) {
   const invalid = () => Object.assign(new Error('Bộ lọc không hợp lệ cho danh mục này.'), { statusCode: 400 });
-  if (id === 'tv-shows') {
+  if (id === 'tv-shows' || id === 'gameshow') {
     if (type !== 'series' || (option && option !== 'Tất cả' && !Object.hasOwn(showCountries, option))) throw invalid();
     return { profile, id, country: option ? showCountries[option] : undefined };
   }

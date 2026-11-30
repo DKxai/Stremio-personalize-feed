@@ -69,6 +69,7 @@ function episodeDate(value: any): EpisodeAirDate | undefined {
 export interface CandidateBatch { more?: boolean; titles: Title[]; revision: string; source: 'tmdb' | 'fixtures' }
 export interface DiscoverBatch { titles: Title[]; more: boolean }
 export interface LibrarySource {
+  homeCandidates?(profile: Profile, type: MediaType, catalog: CatalogId): Promise<CandidateBatch>;
   searchPage?(query: string, region: string, type?: MediaType, page?: number): Promise<DiscoverBatch>;
   discoverPage?(profile: Profile, type: MediaType, catalog: CatalogId, page: number, genre?: string, country?: string): Promise<DiscoverBatch>;
   readonly mode: 'tmdb' | 'fixtures' | 'unconfigured';
@@ -82,6 +83,8 @@ export class LiveLibrary implements LibrarySource {
   private readonly rows = new TtlCache<CatalogSnapshot>(100, SNAPSHOT_MAX_AGE);
   private readonly retry = new TtlCache<boolean>(100, RETRY_DELAY);
   private refreshing = 0;
+  private readonly detailCache = new TtlCache<Title>(600, 3 * 3_600_000);
+  private readonly detailPending = new Map<string, Promise<Title | undefined>>();
   private readonly pending = new Map<string, Promise<CandidateBatch>>();
   constructor(private readonly client: TmdbClient, private readonly store?: MetadataStore, private readonly now: () => Date = () => new Date(), private readonly tvdb?: TvdbClient) {}
 
@@ -100,6 +103,20 @@ export class LiveLibrary implements LibrarySource {
   }
 
   private async detail(id: number, type: MediaType, region: string, allowUpcoming = false): Promise<Title | undefined> {
+    const key = JSON.stringify([id, type, region, allowUpcoming]);
+    const cached = this.detailCache.get(key);
+    if (cached) return cached;
+    const pending = this.detailPending.get(key);
+    if (pending) return pending;
+    const task = this.loadDetail(id, type, region, allowUpcoming).then(title => {
+      if (title) this.detailCache.set(key, title, type === 'series' ? 3 * 3_600_000 : 86_400_000);
+      return title;
+    }).finally(() => this.detailPending.delete(key));
+    this.detailPending.set(key, task);
+    return task;
+  }
+
+  private async loadDetail(id: number, type: MediaType, region: string, allowUpcoming: boolean): Promise<Title | undefined> {
     const media = type === 'movie' ? 'movie' : 'tv';
     const d = await this.client.get(`${media}/${id}`, { append_to_response: 'external_ids,keywords,credits,watch/providers' }, type === 'series' ? 3 * 3_600_000 : 86_400_000, compactDetail);
     if (!d) return undefined;
@@ -144,7 +161,7 @@ export class LiveLibrary implements LibrarySource {
       source: 'tmdb',
     };
     if (typeof title.name !== 'string' || !title.name) return undefined;
-    await this.store?.save(title, region);
+    await this.store?.save(title, region).catch(() => undefined);
     return title;
   }
 
@@ -165,7 +182,7 @@ export class LiveLibrary implements LibrarySource {
   }
 
   async discoverPage(profile: Profile, type: MediaType, catalog: CatalogId, page: number, genre?: string, country?: string): Promise<DiscoverBatch> {
-    if (catalog !== 'tv-shows' && catalog !== 'animation') {
+    if (catalog !== 'tv-shows' && catalog !== 'gameshow' && catalog !== 'animation') {
       const batch = await this.candidates(profile, type, catalog, { genre }, page);
       return { titles: batch.titles, more: Boolean(batch.more) };
     }
@@ -175,9 +192,9 @@ export class LiveLibrary implements LibrarySource {
     if (selectedGenre) params.with_genres = selectedGenre;
     if (type === 'series') params.without_genres = '10763,10767,10764';
     if (catalog === 'animation') params.with_genres = selectedGenre && selectedGenre !== 16 ? '16,' + selectedGenre : 16;
-    if (catalog === 'tv-shows') Object.assign(params, { with_genres: '10764|10767', without_genres: '10763' });
+    if (catalog === 'tv-shows' || catalog === 'gameshow') Object.assign(params, { with_genres: catalog === 'gameshow' ? '10764' : '10764|10767', without_genres: '10763' });
     params[type === 'movie' ? 'primary_release_date.lte' : 'first_air_date.lte'] = dateOnly(vietnamDate(this.now()));
-    const countries = catalog === 'tv-shows' ? (country ? [country] : Object.values(showCountries)) : [undefined];
+    const countries = (catalog === 'tv-shows' || catalog === 'gameshow') ? (country ? [country] : Object.values(showCountries)) : [undefined];
     const lists = await Promise.all(countries.map(origin => this.client.get('discover/' + media,
       origin ? { ...params, with_origin_country: origin } : params)));
     const ids = new Set<number>();
@@ -188,9 +205,13 @@ export class LiveLibrary implements LibrarySource {
     const titles = await Promise.all([...ids].map(id => this.detail(id, type, feedPreferences(profile).region)));
     return {
       titles: titles.filter((t): t is Title => Boolean(t && (!genre || t.genres.includes(genre))
-        && (catalog !== 'tv-shows' || countries.some(c => c && t.originCountries?.includes(c))))),
+        && (!['tv-shows','gameshow'].includes(catalog) || countries.some(c => c && t.originCountries?.includes(c))))),
       more: lists.some(list => page < Math.min(list?.total_pages ?? 1, 500)),
     };
+  }
+
+  homeCandidates(profile: Profile, type: MediaType, catalog: CatalogId) {
+    return this.candidates(profile, type, catalog, {}, -1);
   }
 
   async candidates(profile: Profile, type: MediaType, catalog: CatalogId, filters: Pick<CatalogQuery, 'genre'> = {}, round = 0): Promise<CandidateBatch> {
@@ -358,9 +379,19 @@ export class LiveLibrary implements LibrarySource {
       // Interleave discovery pools to keep a mix of origins and anime within the lookup budget.
       for (let i = 0; i < 20; i++) for (const page of pages) candidateRows.push(page.results?.[i]);
     }
-    const ids = [...new Set<number>(candidateRows
-      .filter(row => row && row.adult !== true && Number.isInteger(row.id)).map(row => row.id))].slice(0, round ? undefined : 40);
-    const titles = (await Promise.all(ids.map(id => this.detail(id, type, prefs.region, catalog === 'anime-upcoming')))).filter((t): t is Title => Boolean(t));
+    const allIds = [...new Set<number>(candidateRows
+      .filter(row => row && row.adult !== true && Number.isInteger(row.id)).map(row => row.id))];
+    // First Home response hydrates a small, interleaved pool. The full first round
+    // remains available on scroll; no source page is skipped.
+    const ids = allIds.slice(0, round < 0 ? 16 : round ? undefined : 40);
+    if (ids.length < allIds.length && round < 0) more = true;
+    const titles: Title[] = [];
+    // Yield between chunks rather than placing dozens of detail calls from one
+    // row ahead of every other Home row in the global TMDB queue.
+    for (let i = 0; i < ids.length; i += 4) {
+      const chunk = await Promise.all(ids.slice(i, i + 4).map(id => this.detail(id, type, prefs.region, catalog === 'anime-upcoming')));
+      titles.push(...chunk.filter((t): t is Title => Boolean(t)));
+    }
     const filtered = titles.filter(t => !window || inReleaseWindow(catalog === 'recent' ? latestRelease(t, vietnamDate(now)) : t.releaseDate, ...window, vietnamDate(now)))
       .filter(t => matchesAiring(t, catalog, now))
       .filter(t => !language || ((language.codes as readonly string[]).includes(t.originalLanguage ?? '') && (language.id !== 'ja' || !t.isAnime)))
