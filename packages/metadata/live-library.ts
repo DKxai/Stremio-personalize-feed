@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { Title, MediaType, Profile, EpisodeAirDate } from '../shared/types.js';
 import { feedPreferences, platformPriority, LANGUAGES, GENRES } from '../shared/preferences.js';
 import { TtlCache } from '../shared/cache.js';
@@ -18,12 +19,32 @@ const tvGenres = (genre: string) => ['Action', 'Adventure'].includes(genre) ? 10
 const names = (values: any[] = [], limit = 12): string[] => values.filter(v => typeof v?.name === 'string').slice(0, limit).map(v => v.name);
 const validDate = (value: unknown) => typeof value === 'string' && Number.isFinite(releaseAge(value));
 const countryMatch = (title: Title, countries: string[]) => title.originCountries?.some(c => countries.includes(c));
-const SNAPSHOT_PREFIX = 'catalog:v2:';
+const SNAPSHOT_PREFIX = 'catalog:v3:';
 const REFRESH_INTERVAL = 30 * 60_000;
 const SNAPSHOT_MAX_AGE = 24 * 60 * 60_000;
 const MAX_BACKGROUND_REFRESHES = 2;
 const RETRY_DELAY = 60_000;
 interface CatalogSnapshot { batch: CandidateBatch; refreshedAt: number }
+interface DiscoveryHit { id: number; adult?: boolean }
+
+// Reserve one representative from each pool, then fill by reciprocal rank fusion.
+// Agreement across pools carries weight without losing a niche pool on a short shelf.
+function recommendedIds(pages: { results?: DiscoveryHit[] }[]): number[] {
+  const leaders = new Set<number>();
+  const scores = new Map<number, number>();
+  for (const page of pages) {
+    const seen = new Set<number>();
+    for (const [rank, hit] of (page.results ?? []).slice(0, 20).entries()) {
+      if (!hit || hit.adult || !Number.isInteger(hit.id) || seen.has(hit.id)) continue;
+      if (!seen.size) leaders.add(hit.id);
+      seen.add(hit.id);
+      scores.set(hit.id, (scores.get(hit.id) ?? 0) + 1 / (60 + rank + 1));
+    }
+  }
+  const fused = [...scores.keys()].sort((a, b) => scores.get(b)! - scores.get(a)! || a - b);
+  return [...leaders, ...fused.filter(id => !leaders.has(id))];
+}
+
 // Keep only fields used to resolve IMDb IDs, rank titles and show availability.
 function compactDetail(detail: any) {
   if (detail.compactVersion === 2) return detail;
@@ -67,8 +88,8 @@ function episodeDate(value: any): EpisodeAirDate | undefined {
   return { date: value.air_date, season: value.season_number, episode: value.episode_number };
 }
 
-export interface CandidateBatch { more?: boolean; titles: Title[]; revision: string; source: 'tmdb' | 'fixtures'; nextOffset?: number }
-export interface DiscoverBatch { titles: Title[]; more: boolean; nextOffset?: number }
+export interface CandidateBatch { more?: boolean; titles: Title[]; revision: string; source: 'tmdb' | 'fixtures'; nextOffset?: number; sourceOrder?: string }
+export interface DiscoverBatch { titles: Title[]; more: boolean; nextOffset?: number; cursorPage?: number; sourceOrder?: string }
 export interface LibrarySource {
   homeCandidates?(profile: Profile, type: MediaType, catalog: CatalogId): Promise<CandidateBatch>;
   searchPage?(query: string, region: string, type?: MediaType, page?: number): Promise<DiscoverBatch>;
@@ -115,6 +136,21 @@ export class LiveLibrary implements LibrarySource {
     }).finally(() => this.detailPending.delete(key));
     this.detailPending.set(key, task);
     return task;
+  }
+
+  private async details(ids: number[], type: MediaType, region: string, allowUpcoming = false) {
+    const result = new Array<Title | undefined>(ids.length);
+    let next = 0;
+    let failed = false;
+    const worker = async () => {
+      while (!failed && next < ids.length) {
+        const index = next++;
+        try { result[index] = await this.detail(ids[index]!, type, region, allowUpcoming); }
+        catch (error) { failed = true; throw error; }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(4, ids.length) }, worker));
+    return result.filter((title): title is Title => Boolean(title));
   }
 
   private async loadDetail(id: number, type: MediaType, region: string, allowUpcoming: boolean): Promise<Title | undefined> {
@@ -185,7 +221,7 @@ export class LiveLibrary implements LibrarySource {
   async discoverPage(profile: Profile, type: MediaType, catalog: CatalogId, page: number, genre?: string, country?: string, sliceOffset?: number): Promise<DiscoverBatch> {
     if (catalog !== 'tv-shows' && catalog !== 'gameshow' && catalog !== 'animation') {
       const batch = await this.candidates(profile, type, catalog, { genre }, page, sliceOffset);
-      return { titles: batch.titles, more: Boolean(batch.more), nextOffset:batch.nextOffset };
+      return { titles: batch.titles, more: Boolean(batch.more), nextOffset:batch.nextOffset, sourceOrder:batch.sourceOrder };
     }
     const media = type === 'movie' ? 'movie' : 'tv';
     const selectedGenre = genre && (type === 'movie' ? genreIds[genre] : tvGenres(genre));
@@ -206,11 +242,7 @@ export class LiveLibrary implements LibrarySource {
     const allIds=[...ids];
     const selected=sliceOffset===undefined?allIds:allIds.slice(sliceOffset,sliceOffset+20);
     const nextOffset=sliceOffset!==undefined && sliceOffset+selected.length<allIds.length ? sliceOffset+selected.length : undefined;
-    const titles:Title[]=[];
-    for(let i=0;i<selected.length;i+=4){
-      const batch=await Promise.all(selected.slice(i,i+4).map(id=>this.detail(id,type,feedPreferences(profile).region)));
-      titles.push(...batch.filter((t):t is Title=>Boolean(t)));
-    }
+    const titles = await this.details(selected, type, feedPreferences(profile).region);
     return {
       titles: titles.filter((t): t is Title => Boolean(t && (!genre || t.genres.includes(genre))
         && (!['tv-shows','gameshow'].includes(catalog) || countries.some(c => c && t.originCountries?.includes(c))))),
@@ -382,27 +414,23 @@ export class LiveLibrary implements LibrarySource {
       }
     }
     const pages = await Promise.all(requests);
-    const candidateRows = [];
-    if (catalog === 'trending') {
-      for (const page of pages) candidateRows.push(...(page.results ?? []).slice(0, 20));
-    } else {
-      // Interleave discovery pools to keep a mix of origins and anime within the lookup budget.
-      for (let i = 0; i < 20; i++) for (const page of pages) candidateRows.push(page.results?.[i]);
+    const allIds = catalog === 'recommended' ? recommendedIds(pages) : [];
+    if (catalog !== 'recommended') {
+      const rows = catalog === 'trending'
+        ? pages.flatMap(page => (page.results ?? []).slice(0, 20))
+        : Array.from({ length: 20 }, (_, index) => pages.map(page => page.results?.[index])).flat();
+      allIds.push(...new Set<number>(rows.filter(row => row && row.adult !== true && Number.isInteger(row.id)).map(row => row.id)));
     }
-    const allIds = [...new Set<number>(candidateRows
-      .filter(row => row && row.adult !== true && Number.isInteger(row.id)).map(row => row.id))];
-    // First Home response hydrates a small, interleaved pool. The full first round
-    // remains available on scroll; no source page is skipped.
-    const ids = sliceOffset===undefined ? allIds.slice(0, round < 0 ? 16 : round ? undefined : 40) : allIds.slice(sliceOffset,sliceOffset+20);
-    const nextOffset=sliceOffset!==undefined && sliceOffset+ids.length<allIds.length ? sliceOffset+ids.length : undefined;
-    if ((ids.length < allIds.length && round < 0) || nextOffset!==undefined) more = true;
-    const titles: Title[] = [];
-    // Yield between chunks rather than placing dozens of detail calls from one
-    // row ahead of every other Home row in the global TMDB queue.
-    for (let i = 0; i < ids.length; i += 4) {
-      const chunk = await Promise.all(ids.slice(i, i + 4).map(id => this.detail(id, type, prefs.region, catalog === 'anime-upcoming')));
-      titles.push(...chunk.filter((t): t is Title => Boolean(t)));
-    }
+    const start = sliceOffset ?? 0;
+    let size = allIds.length;
+    if (sliceOffset !== undefined) size = catalog === 'recommended' ? 12 : 20;
+    else if (round < 0) size = catalog === 'recommended' ? 8 : 16;
+    else if (round === 0) size = 40;
+    const ids = allIds.slice(start, start + size);
+    const end = start + ids.length;
+    const nextOffset = (round < 0 || sliceOffset !== undefined) && end < allIds.length ? end : undefined;
+    if (nextOffset !== undefined) more = true;
+    const titles = await this.details(ids, type, prefs.region, catalog === 'anime-upcoming');
     const filtered = titles.filter(t => !window || inReleaseWindow(catalog === 'recent' ? latestRelease(t, vietnamDate(now)) : t.releaseDate, ...window, vietnamDate(now)))
       .filter(t => matchesAiring(t, catalog, now))
       .filter(t => !language || ((language.codes as readonly string[]).includes(t.originalLanguage ?? '') && (language.id !== 'ja' || !t.isAnime)))
@@ -414,7 +442,8 @@ export class LiveLibrary implements LibrarySource {
       .filter(t => !catalog.startsWith('anime') || t.isAnime)
       .filter(t => !filters.genre || t.genres.includes(filters.genre));
     return {
-      more, nextOffset, titles: filtered.map(t => catalog === 'trending' ? { ...t, weeklyTrend: 1 - ids.indexOf(t.tmdbId!) / Math.max(1, ids.length) } : t),
+      more, nextOffset, sourceOrder: round < 0 || sliceOffset !== undefined ? createHash('sha256').update(allIds.join(',')).digest('hex') : undefined,
+      titles: filtered.map(t => catalog === 'trending' ? { ...t, weeklyTrend: 1 - ids.indexOf(t.tmdbId!) / Math.max(1, ids.length) } : t),
       revision: `${today}:${Math.floor(this.now().getTime() / 1_800_000)}`, source: 'tmdb',
     };
   }

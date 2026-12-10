@@ -43,6 +43,7 @@ interface DiscoveryList {
   ids: Set<string>;
   nextPage: number;
   sourceOffset?: number;
+  sourceOrder?: string;
   finished: boolean;
   revision: number;
   loading?: Promise<void>;
@@ -109,7 +110,7 @@ export class FeedService {
     return this.page(profile,type,catalog,{skip:0});
   }
   private newList(snapshot?: HomeSnapshot): DiscoveryList {
-    return { titles: snapshot ? [...snapshot.titles] : [], ids: new Set(snapshot?.titles.map(t=>t.id)), nextPage:snapshot?.nextPage??0, sourceOffset:snapshot?.sourceOffset, finished:snapshot?.finished??false, revision:++this.revision, materializedAt:snapshot?.generatedAt, firstCount:snapshot?Math.min(30,snapshot.titles.length):undefined, persisted:Boolean(snapshot) };
+    return { titles: snapshot ? [...snapshot.titles] : [], ids: new Set(snapshot?.titles.map(t=>t.id)), nextPage:snapshot?.nextPage??0, sourceOffset:snapshot?.sourceOffset, sourceOrder:snapshot?.sourceOrder, finished:snapshot?.finished??false, revision:++this.revision, materializedAt:snapshot?.generatedAt, firstCount:snapshot?Math.min(30,snapshot.titles.length):undefined, persisted:Boolean(snapshot) };
   }
   private async restore(key:string,identity:HomeIdentity) {
     const pending=this.restoring.get(key); if(pending) return pending;
@@ -198,26 +199,33 @@ export class FeedService {
     const fastScroll=this.scrollPrefetch && this.library.mode==='tmdb' && foreground && (explicitDiscover || skip>0);
     const receivedAt=performance.now();
     const extend = async (target:DiscoveryList) => {
-      const { titles: batch, more, nextOffset } = await load(target);
+      const { titles: batch, more, nextOffset, cursorPage, sourceOrder } = await load(target);
       for (const title of batch) {
         if (target.ids.has(title.id)) continue;
         target.titles.push(title);
         target.ids.add(title.id);
       }
-      if(nextOffset!==undefined) target.sourceOffset=nextOffset;
-      else {target.nextPage++;target.sourceOffset=undefined;}
+      target.sourceOrder = nextOffset === undefined ? undefined : sourceOrder;
+      if (nextOffset !== undefined) {
+        target.sourceOffset=nextOffset;
+        if (cursorPage !== undefined) target.nextPage = cursorPage;
+      } else {
+        target.nextPage++;
+        target.sourceOffset = undefined;
+      }
       target.finished = !more;
     };
-    const snapshot=(target:DiscoveryList):HomeSnapshot=>({titles:[...target.titles],nextPage:target.nextPage,sourceOffset:target.sourceOffset,finished:target.finished,generatedAt:target.materializedAt??this.now()});
+    const snapshot=(target:DiscoveryList):HomeSnapshot=>({titles:[...target.titles],nextPage:target.nextPage,sourceOffset:target.sourceOffset,sourceOrder:target.sourceOrder,finished:target.finished,generatedAt:target.materializedAt??this.now()});
     const diversify=(target:DiscoveryList)=>{
       if(!materialized || !identity) return;
       const preceding=catalogViews(identity.profile).filter(v=>v.home && v.type===identity.type);
       const index=preceding.findIndex(v=>v.id===identity.catalog);
       target.titles=materialized.diversify(identity,target.titles,preceding.slice(0,Math.max(0,index)).map(v=>v.id));
     };
+    const minimumHomeTitles = identity?.catalog === 'recommended' ? 4 : 1;
     const build=async()=>{
       const fresh=this.newList();
-      for(let i=0;i<4 && !fresh.finished && !fresh.titles.length;i++) await extend(fresh);
+      for(let i=0;i<4 && !fresh.finished && fresh.titles.length<minimumHomeTitles;i++) await extend(fresh);
       if(!fresh.finished && !fresh.titles.length) throw new UpstreamUnavailable();
       diversify(fresh); fresh.materializedAt=this.now(); return snapshot(fresh);
     };
@@ -233,20 +241,21 @@ export class FeedService {
     };
     let budget = home && skip === 0 ? 4 : 16;
     const delivered=state.delivered?.get(skip);
-    const required = delivered!==undefined ? skip+delivered : home && skip === 0 ? 1 : skip + size;
+    const required = delivered !== undefined ? skip + delivered
+      : home && skip === 0 ? state.firstCount ?? minimumHomeTitles : skip + size;
     if(fastScroll && state.titles.length>skip && state.titles.length>=required) this.metrics.increment('discover.buffer_hit');
     else if(fastScroll && state.titles.length<=skip) this.metrics.increment('discover.buffer_miss');
     while (!state.finished && state.titles.length < required) {
       // Stremio uses the number of returned items as the next skip. Return a useful
       // partial page instead of waiting on sparse filters; never return a false empty page.
       const available=state.titles.length-skip;
-      if(fastScroll && available>0 && (available>=12 || performance.now()-receivedAt>=1200)) break;
+      if(delivered === undefined && fastScroll && available>0 && (available>=8 || (skip>0 && state.loading) || performance.now()-receivedAt>=1200)) break;
       if (--budget < 0) {
         if (state.titles.length > skip) break;
         throw new UpstreamUnavailable('Đang chuẩn bị thêm kết quả. Hãy thử lại.');
       }
       try {await extendShared();} catch(error) {
-        if(fastScroll && state.titles.length>skip && error instanceof UpstreamUnavailable) break;
+        if ((fastScroll || (home && skip === 0)) && state.titles.length > skip && error instanceof UpstreamUnavailable) break;
         throw error;
       }
     }
@@ -261,6 +270,7 @@ export class FeedService {
         this.metrics.increment('home.stale_hit'); materialized.stage(identity,build);
       } else this.metrics.increment('home.ready_hit');
     }
+    if (home && skip === 0) state.firstCount ??= Math.min(size, state.titles.length);
     const limit=delivered ?? (skip===0 && state.firstCount!==undefined ? state.firstCount : size);
     const output=(titles:Title[])=>{
       if(materialized && identity && skip===0) materialized.observe(identity,titles);
@@ -278,14 +288,14 @@ export class FeedService {
     };
     if (rotate && skip < 18 && state.titles.length) {
       const now = this.now();
-      state.preview ??= { count: Math.min(18, state.titles.length), turn: Math.floor(now / 60_000) + Math.floor(now / 86_400_000), refreshedAt: now };
+      state.preview ??= { count: Math.min(18, state.firstCount ?? state.titles.length), turn: 0, refreshedAt: now };
       const preview = state.preview;
       if (skip === 0 && currentPriority()!=='background' && now - preview.refreshedAt >= 60_000) {
         preview.turn++;
         preview.refreshedAt = now;
       }
       if (skip < preview.count) {
-        const prefix = homePreview(state.titles, preview.count, preview.turn, preview.refreshedAt);
+        const prefix = preview.turn === 0 ? state.titles.slice(0, preview.count) : homePreview(state.titles, preview.count, preview.turn, preview.refreshedAt);
         return output([...prefix.slice(skip), ...state.titles.slice(preview.count, skip + limit)].slice(0,limit));
       }
     }
@@ -335,7 +345,7 @@ export class FeedService {
         ]);
         const titles = this.engine.recommend(profile, type, id, batch.titles.filter(eligible),
           signals.seeds, 'home/' + state.revision + '/' + batch.revision, signals.community);
-        return { titles, more: Boolean(batch.more) };
+        return { titles, more: Boolean(batch.more), nextOffset: batch.nextOffset, sourceOrder: batch.sourceOrder, cursorPage: 1 };
       }
       if (!this.library.discoverPage || (id === 'recommended' && state.nextPage === 0)) {
         const titles = await this.recommend(profile, type, id, { skip: 0, genre: view.genre });
@@ -344,16 +354,23 @@ export class FeedService {
       const page = quick || id === 'recommended' ? state.nextPage : state.nextPage + 1;
       // Preserve complete first batches for Home, dates and platform ordering.
       // Discover may continue within the same source round instead of hydrating 80+ IDs at once.
-      const sliced=this.scrollPrefetch && slicedRows.has(id) && (state.nextPage>0 || Boolean(query.genre) || !identity || state.sourceOffset!==undefined);
-      const [source, signals] = await Promise.all([
+      const sliced = state.sourceOffset !== undefined || (this.scrollPrefetch && slicedRows.has(id) && (state.nextPage > 0 || Boolean(query.genre) || !identity));
+      const [slice, signals] = await Promise.all([
         this.library.discoverPage(profile, type, id, page, view.genre, view.country,sliced?state.sourceOffset??0:undefined), this.profileSignals(profile),
       ]);
+      // A persisted cursor can outlive the TMDB list it indexed (e.g. overnight).
+      // Replay the changed round once and deduplicate against the delivered IDs.
+      let source = slice;
+      if (state.sourceOrder && slice.sourceOrder && state.sourceOrder !== slice.sourceOrder) {
+        source = await this.library.discoverPage(profile, type, id, page, view.genre, view.country);
+        this.metrics.increment('discover.source_changed');
+      }
       if (id === 'because' && !signals.seeds.length) return { titles: [], more: false };
       const candidates = source.titles.filter(t => !state.ids.has(t.id) && eligible(t));
       const titles = this.engine.recommend(view.genre ? { ...profile, genres: [view.genre] } : profile,
         type, id, candidates, signals.seeds, 'discover/' + state.revision + '/' + page + '/' + (state.sourceOffset??0),
         signals.community, state.titles.slice(-4));
-      return { titles, more: source.more, nextOffset:source.nextOffset };
+      return { titles, more: source.more, nextOffset:source.nextOffset, sourceOrder:source.sourceOrder };
     }, !query.genre, !query.genre && rotatingHomeRows.has(id), identity, Boolean(query.genre) || !catalogViews(profile).some(v=>v.id===catalog && v.type===type && v.home));
   }
 }

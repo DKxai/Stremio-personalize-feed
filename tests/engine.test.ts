@@ -104,3 +104,21 @@ test('language preference boosts original-language titles independently of produ
   assert.equal(engine.recommend({ ...p, preferredLanguages: ['en'] }, 'movie', 'recommended')[0]?.id, english.id);
   assert.equal(engine.recommend({ ...p, version: 2, preferredLanguages: ['ko'] }, 'movie', 'recommended')[0]?.id, korean.id);
 });
+
+test('dislike-only history lowers related titles even without an explicit preferred genre', () => {
+  const template = TITLES.find(t => t.type === 'movie')!;
+  const title = (n: number, genre: string) => ({...template, id: 'tt' + (7000000+n), genres:[genre], cast:[], directors:[], keywords:[]});
+  const horror = title(1,'Horror'), comedy = title(2,'Comedy'), disliked = title(3,'Horror');
+  const p = {...profile('dislike-only', []), dislikes:[disliked.id]};
+  const engine = new RecommendationEngine([horror, comedy, disliked]);
+  assert.deepEqual(engine.recommend(p, 'movie', 'recommended').map(t=>t.id), [comedy.id,horror.id]);
+});
+
+test('a closely matched secondary interest surfaces before repeated primary-genre results', () => {
+  const template = TITLES.find(t => t.type === 'movie')!;
+  const options = Array.from({length:6}, (_,i) => ({...template, id:'tt'+(7200000+i), genres:[i<5?'Drama':'Comedy'], quality:i<5?.9:.65}));
+  const p = profile('two-interests',['Drama','Comedy']);
+  const result = new RecommendationEngine(options).recommend(p,'movie','recommended');
+  assert.equal(result[0]?.genres[0],'Drama');
+  assert.equal(result[1]?.genres[0],'Comedy');
+});
