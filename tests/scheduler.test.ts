@@ -33,3 +33,16 @@ test('adaptive timeout has warmup, bounds and failure recovery; metrics have per
   for(let i=1;i<=100;i++) metrics.record('catalog',i,i===100);
   assert.deepEqual(metrics.snapshot().latency.catalog,{count:100,errors:1,samples:100,p50:50,p95:95});
 });
+
+test('interactive requests outrank first recommendations which outrank ordinary shelves',async()=>{
+  const queue=new PriorityScheduler(1,8,1000);
+  const order:string[]=[];
+  let release!:()=>void;
+  const blocker=queue.run('first','home',()=>new Promise<void>(resolve=>{release=resolve;}));
+  await Promise.resolve();
+  const tasks=(['home','recommended','interactive'] as const).map(p=>queue.run(p,p,async()=>{order.push(p);}));
+  release();
+  await Promise.all([blocker,...tasks]);
+  assert.deepEqual(order,['interactive','recommended','home']);
+  queue.close();
+});

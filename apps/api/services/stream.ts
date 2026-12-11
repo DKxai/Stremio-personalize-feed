@@ -2,7 +2,7 @@ import { TtlCache } from '../../../packages/shared/cache.js';
 import { AdaptiveTimeout, PerformanceMetrics } from '../../../packages/shared/performance.js';
 
 export type Channel = { id: string; name: string; group: 'f1' | 'live'; url: string; poster?: string };
-type Stream = Record<string, unknown>;
+export type Stream = Record<string, unknown>;
 const validMedia = (type: string, id: string) => type === 'movie' ? /^tt\d{7,10}$/.test(id) : type === 'series' && /^tt\d{7,10}:\d{1,4}:\d{1,5}$/.test(id);
 export function httpUrl(value: string, privateHost = false): URL {
   const url = new URL(value);
@@ -23,12 +23,13 @@ export function parseChannels(raw = '[]'): Channel[] {
 }
 export class StreamBridge {
   private readonly pending = new Map<string, Promise<Stream[]>>();
-  private readonly cache = new TtlCache<Stream[]>(100, 15_000);
+  private readonly cache: TtlCache<Stream[]>;
   private cooldownUntil = 0;
   private active = 0;
   private readonly base?: URL;
   private readonly timeout:AdaptiveTimeout;
-  constructor(manifest?: string, private readonly timeoutMs = 12_000, private readonly fetcher: typeof fetch = fetch, private readonly metrics = new PerformanceMetrics()) {
+  constructor(manifest?: string, private readonly timeoutMs = 12_000, private readonly fetcher: typeof fetch = fetch, private readonly metrics = new PerformanceMetrics(), cacheSize=48) {
+    this.cache=new TtlCache<Stream[]>(cacheSize,15_000);
     this.timeout=new AdaptiveTimeout(timeoutMs,Math.ceil(timeoutMs*.8),timeoutMs);
     if (manifest) {
       const url = httpUrl(manifest, true);
@@ -38,23 +39,30 @@ export class StreamBridge {
   }
   get enabled() { return Boolean(this.base); }
   stats() {return {enabled:this.enabled,active:this.active,movieTimeoutMs:this.timeout.budget('movie'),seriesTimeoutMs:this.timeout.budget('series'),capMs:this.timeoutMs};}
-  async get(type: string, id: string): Promise<Stream[]> {
+  async get(type: string, id: string, remaining = this.timeoutMs): Promise<Stream[]> {
     if (!this.base || !validMedia(type, id)) return [];
     const key = type + ':' + id;
     const cached = this.cache.get(key);
     if (cached) {this.metrics.increment('stream.cache_hit');return cached;}
     const pending = this.pending.get(key);
-    if (pending) {this.metrics.increment('stream.coalesced');return pending;}
+    if (pending) {
+      this.metrics.increment('stream.coalesced');
+      // Another caller may have started this lookup with a larger deadline.
+      return new Promise(resolve=>{
+        const timer=setTimeout(()=>resolve([]),remaining);
+        pending.then(results=>{clearTimeout(timer);resolve(results);},()=>{clearTimeout(timer);resolve([]);});
+      });
+    }
     if (this.active >= 6 || Date.now() < this.cooldownUntil) {this.metrics.increment('stream.cooldown_or_capacity');return [];}
     this.metrics.increment('stream.miss');
     this.active++;
     const task = (async () => {
-      const start=performance.now(); const signal=AbortSignal.timeout(this.timeout.budget(type));
+      const start=performance.now(); const signal=AbortSignal.timeout(Math.max(1, Math.min(remaining, this.timeout.budget(type))));
       let outcome:'success'|'timeout'|'error'='error';let validResponse=false;
       try {
         const url = new URL('stream/' + type + '/' + encodeURIComponent(id) + '.json', this.base);
         const response = await this.fetcher(url, { signal, redirect: 'error', headers: { accept: 'application/json' } });
-        if (!response.ok) { if (response.status === 429 || response.status >= 500) this.cooldownUntil = Date.now() + 3000; return []; }
+        if (!response.ok) { await response.body?.cancel(); if (response.status === 429 || response.status >= 500) this.cooldownUntil = Date.now() + 3000; return []; }
         // Bound the untrusted response even when Content-Length is missing.
         const reader = response.body?.getReader();
         if (!reader) return [];

@@ -149,27 +149,39 @@ export class FeedService {
     const pending = this.loadingSignals.get(key);
     if (pending) return pending;
 
-    const seedIds = [...new Set([
-      ...profile.favorites, ...profile.likes.slice(0, 8), ...profile.watched.slice(0, 8),
-      ...(profile.started ?? []).slice(0, 5), ...(profile.saved ?? []).slice(0, 5),
-      ...profile.dislikes.slice(0, 4),
+    // Preserve explicit negatives even when a large library fills the network budget.
+    const recent = [...new Set([
+      ...profile.favorites, ...profile.likes.slice(0, 8), ...profile.dislikes.slice(0, 4),
+      ...profile.watched.slice(0, 8), ...(profile.started ?? []).slice(0, 5), ...(profile.saved ?? []).slice(0, 5),
     ])].slice(0, 30);
+    const history = [...new Set([
+      ...recent, ...profile.likes.slice(0, 64), ...profile.dislikes.slice(0, 24), ...profile.watched.slice(0, 40),
+    ])];
     const region = feedPreferences(profile).region;
     const task = (async () => {
-      const [results, community] = await Promise.all([
-        Promise.allSettled(seedIds.map(id => this.seed(id, profile.itemTypes?.[id], region))),
+      const [local, community] = await Promise.all([
+        this.library.cachedTitles?.(history, region).catch(() => []) ?? [],
         this.community?.scores(profile),
       ]);
-      const seeds: Title[] = [];
+      const known = new Map<string, Title>();
+      for (const title of local) {
+        const type = profile.itemTypes?.[title.id];
+        if (!type || title.type === type) known.set(title.id, title);
+      }
+      // Only the recent subset may cause remote lookups. Older evidence is local-only.
+      const missing = recent.filter(id => !known.has(id));
+      const results = await Promise.allSettled(missing.map(id => this.seed(id, profile.itemTypes?.[id], region)));
       let incomplete = false;
       for (const result of results) {
         if (result.status === 'fulfilled') {
-          if (result.value) seeds.push(result.value);
+          if (result.value) known.set(result.value.id, result.value);
         } else {
           if (!(result.reason instanceof UpstreamUnavailable)) throw result.reason;
           incomplete = true;
         }
       }
+      const seeds = history.flatMap(id => known.get(id) ?? []);
+      if (local.length) this.metrics.increment('ranking.history_batch');
       const signals = { seeds, community };
       this.signals.set(key, signals, incomplete ? 30_000 : 300_000);
       return signals;
@@ -234,7 +246,10 @@ export class FeedService {
     const extendShared=async()=>{
       if(state.loading) state.loadingScope?.promote(currentPriority());
       else {
-        const scope=new PriorityScope(currentPriority());state.loadingScope=scope;
+        const priority = currentPriority();
+        const firstPick = identity?.catalog === 'recommended' && skip === 0 && priority === 'home';
+        const scope = new PriorityScope(firstPick ? 'recommended' : priority);
+        state.loadingScope = scope;
         state.loading=withScope(scope,()=>extend(state)).finally(()=>{state.loading=undefined;state.loadingScope=undefined;});
       }
       await state.loading;

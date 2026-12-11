@@ -253,8 +253,134 @@ test('performance dashboard is authenticated and exposes aggregate diagnostics w
   assert.equal((await app.inject(catalog())).statusCode,200);
   const response=await app.inject({url:'/api/performance',headers:authorization()});
   assert.equal(response.statusCode,200);
-  const data=response.json();assert.equal(data.build,'personal-hub-home-v1');assert(data.memory.rssMb>0);
+  const data=response.json();assert.equal(data.build,'personal-hub-sports-v2');assert(data.memory.rssMb>0);
   assert(data.latency['catalog.home']?.count>0);
   assert(!response.body.includes(token));
-  assert.equal((await app.inject('/health')).json().version,'0.6.0');
+  assert.equal((await app.inject('/health')).json().version,'0.7.0');
+});
+
+test('hub rules require owner, persist across restart, reject stale edits and hide private URLs',async()=>{
+  const hubConfig={...config, hubProfileId:userId, sportsManifest:'https://sports.example/private/manifest.json',
+    sources:[{id:'first',name:'Cinema',timeoutMs:5000,tier:1,manifest:'https://addon.example/private/manifest.json'}]};
+  const instance=await buildServer(db,hubConfig);
+  const read={url:'/api/hub',headers:authorization()};
+  const get=await instance.inject(read);
+  assert(!get.body.includes('private'));
+  const {rules,revision}=get.json();
+  const put={method:'PUT' as const,url:'/api/hub/rules',headers:authorization(),payload:{rules:{...rules,limit:8},revision}};
+  const stranger={authorization:'Bearer '+otherToken};
+  try {
+    assert.equal((await instance.inject({...put,headers:stranger})).statusCode,403);
+    assert.equal((await instance.inject({url:'/api/hub/sports',headers:stranger})).statusCode,404);
+    const manifest=(await instance.inject('/'+token+'/manifest.json')).json();
+    assert(manifest.catalogs.some((row:any)=>row.id==='pf-sports-now'));
+    assert(!(await instance.inject('/'+otherToken+'/manifest.json')).body.includes('pf-sports'));
+    assert.equal((await instance.inject(put)).statusCode,200);
+    assert.equal((await instance.inject(put)).statusCode,409);
+  } finally {await instance.close();}
+  const restarted=await buildServer(db,hubConfig);
+  try {assert.equal((await restarted.inject(read)).json().rules.limit,8);} finally {await restarted.close();}
+});
+
+test('only the owner can link approved manifests, restore encrypted links and remove them',async()=>{
+  const options={...config,hubProfileId:userId,streamConfigure:'https://aio.example/configure'};
+  const hub=await buildServer(db,options);
+  const link={method:'PUT' as const,url:'/api/hub/connection',headers:authorization()};
+  const sports={kind:'sports',manifest:'stremio://sports.highfly.to/private-123/manifest.json'};
+  const aio={kind:'aio',manifest:'https://aio.example/stremio/private-123/manifest.json'};
+  const get={url:'/api/hub',headers:authorization()};
+  try {
+    assert.equal((await hub.inject({...link,headers:{authorization:'Bearer '+otherToken},payload:sports})).statusCode,403);
+    for (const payload of [{...aio,kind:'sports'},{...sports,kind:'aio'},{...sports,manifest:'https://sports.highfly.to/manifest.json'},
+      {...sports,manifest:'https://sports.highfly.to.example/private-123/manifest.json'},{kind:'sports'}]) {
+      const response=await hub.inject({...link,payload});
+      assert.equal(response.statusCode,400);
+      assert(!response.body.includes('private-123'));
+    }
+    for (const payload of [sports,aio]) assert.equal((await hub.inject({...link,payload})).statusCode,200);
+    const rows=await db.hubConnection.findMany({where:{userId}});
+    assert.equal(rows.length,2);
+    assert(rows.every(row=>!Buffer.from(row.ciphertext,'base64').toString().includes('private-123')));
+    assert(!(await hub.inject(get)).body.includes('private-123'));
+    assert(!(await hub.inject('/'+otherToken+'/manifest.json')).body.includes('pf-sports-now'));
+  } finally {await hub.close();}
+  const restarted=await buildServer(db,options);
+  try {
+    const manifest='/'+token+'/manifest.json';
+    assert((await restarted.inject(manifest)).body.includes('pf-sports-now'));
+    assert.deepEqual((await restarted.inject(get)).json().connections.sort(),['aio','sports']);
+    for (const kind of ['aio','sports']) {
+      assert.equal((await restarted.inject({...link,payload:{kind,manifest:null}})).statusCode,200);
+    }
+    assert(!(await restarted.inject(manifest)).body.includes('pf-sports-now'));
+    assert.equal((await restarted.inject(get)).json().streamEnabled,false);
+    assert.equal(await db.hubConnection.count({where:{userId}}),0);
+  } finally {await restarted.close();}
+});
+
+test('owner series bypasses TMDB and shares prefetched results with Stremio without leaking activity',async()=>{
+  const original=global.fetch;
+  let lookups=0, resolves=0;
+  const id='tt1234999';
+  const video=id+':1:1';
+  global.fetch=async input=>{
+    const url=new URL(String(input));
+    if (url.host==='v3-cinemeta.strem.io') return Response.json({meta:{id,name:'Series',type:'series',videos:[{id:video,released:'2017-01-01'}]}});
+    if (url.host!=='aio.example') throw Error('Unexpected host');
+    lookups++;
+    return Response.json({streams:[{url:'https://media.example/episode',name:'1080p'}]});
+  };
+  const hub=await buildServer(db,{...config,hubProfileId:userId,streamManifest:'https://aio.example/private/manifest.json'},undefined,{
+    mode:'fixtures',resolve:async()=>{resolves++;return undefined;},search:async()=>[],
+    candidates:async()=>({titles:[],source:'fixtures',revision:'test'}),
+  });
+  try {
+    const headers=authorization();
+    const {rules,revision}=(await hub.inject({url:'/api/hub',headers})).json();
+    assert.equal((await hub.inject({url:'/api/hub/rules',method:'PUT',headers,payload:{revision,rules:{...rules,prefetch:true}}})).statusCode,200);
+    const response=await hub.inject('/'+token+'/meta/series/'+id+'.json');
+    assert.equal(response.json().meta.videos[0].id,video);
+    assert.match(String(response.headers['server-timing']),/meta;dur=/);
+    assert.equal(resolves,0);
+    for (let i=0;i<100 && !lookups;i++) await new Promise(resolve=>setTimeout(resolve,5));
+    assert.equal(lookups,1);
+    const stream='/stream/series/'+video+'.json';
+    assert.equal((await hub.inject('/'+otherToken+stream)).statusCode,404);
+    const result=await hub.inject('/'+token+stream);
+    assert.equal(result.json().streams.length,1);
+    assert.match(String(result.headers['server-timing']),/lookup;dur=/);
+    assert.equal(lookups,1);
+    const diagnostics=await hub.inject({url:'/api/performance',headers});
+    assert.equal(diagnostics.json().latency['lookup.series'].count,1);
+    assert.equal(diagnostics.json().stream.providers['aio.series'].count,2);
+    assert(!diagnostics.body.includes(id));
+    assert(!diagnostics.body.includes('private'));
+  } finally {global.fetch=original;await hub.close();}
+});
+
+test('Sports Streams catalog, genre, meta and playback share the verified HLS event',async()=>{
+  const original=global.fetch;
+  let probes=0;
+  global.fetch=async input=>{
+    const url=new URL(String(input));
+    if (url.pathname.includes('/catalog/')) return Response.json({metas:[
+      {id:'streamed:race',name:'Formula 1 Grand Prix',releaseInfo:'LIVE',description:'LIVE NOW'},
+      {id:'leaf:sports',name:'Sports TV',releaseInfo:'LIVE',description:'Live IPTV Recording LIVE NOW'},
+    ]});
+    if (url.pathname.includes('/stream/')) return Response.json({streams:[{url:'https://sports.example/video.m3u8'}]});
+    if (url.pathname.endsWith('.m3u8')) return new Response('#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA-SEQUENCE:'+(++probes)+'\n#EXTINF:1,\n'+probes+'.ts');
+    return new Response(new Uint8Array([0x47,0x01,0x02]));
+  };
+  const hub=await buildServer(db,{...config,hubProfileId:userId,sportsManifest:'https://sports.example/abc/manifest.json'});
+  try {
+    const base='/'+token;
+    const catalog=base+'/catalog/tv/pf-sports-now/';
+    const {metas}= (await hub.inject(catalog+'genre=F1.json')).json();
+    assert.equal(metas.length,1);
+    assert.deepEqual((await hub.inject(catalog+'genre='+encodeURIComponent('Bóng đá')+'.json')).json().metas,[]);
+    const suffix='/tv/'+metas[0].id+'.json';
+    assert.equal((await hub.inject(base+'/meta'+suffix)).json().meta.name,'Formula 1 Grand Prix');
+    assert.equal((await hub.inject(base+'/stream'+suffix)).json().streams.length,1);
+    assert.equal(probes,2);
+  } finally {global.fetch=original;await hub.close();}
 });

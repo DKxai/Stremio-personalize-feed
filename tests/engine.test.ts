@@ -122,3 +122,18 @@ test('a closely matched secondary interest surfaces before repeated primary-genr
   assert.equal(result[0]?.genres[0],'Drama');
   assert.equal(result[1]?.genres[0],'Comedy');
 });
+
+test('recommended explains matching directors and repeated themes without counting one title twice',()=>{
+  const film = {...TITLES.find(t=>t.type==='movie')!, directors:[], keywords:[]};
+  const liked = {...film,id:'tt7100001',directors:['A'],keywords:['space','space']};
+  const other = {...film,id:'tt7100002',keywords:['space']};
+  const director = {...film,id:'tt7100003',directors:['A']};
+  const theme = {...film,id:'tt7100004',keywords:['space']};
+  const engine = new RecommendationEngine([liked,other,director,theme]);
+  const p = {...profile('themes',[]),likes:[liked.id],watched:[liked.id]};
+  const first = engine.recommend(p,'movie','recommended');
+  assert.match(first.find(t=>t.id===director.id)?.activityNote ?? '',/đạo diễn.*A/);
+  assert.doesNotMatch(first.find(t=>t.id===theme.id)?.activityNote ?? '',/space/);
+  const next = engine.recommend({...p,version:2,likes:[liked.id,other.id]},'movie','recommended');
+  assert.match(next.find(t=>t.id===theme.id)?.activityNote ?? '',/Chủ đề.*space/);
+});

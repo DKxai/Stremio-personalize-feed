@@ -30,6 +30,8 @@ with zipfile.ZipFile(sys.argv[1]) as archive:
             if title in genres:
                 users[row['userId']].append((int(row['timestamp']), title, float(row['rating'])))
 
+extended = '--history' in sys.argv
+like_limit, dislike_limit, watch_limit = (64, 24, 40) if extended else (8, 4, 8)
 profiles = []
 for user, events in users.items():
     events.sort()
@@ -39,7 +41,7 @@ for user, events in users.items():
     labels = {title: int(rating >= 4) for title, rating in future}
     if len(past) < 8 or len(labels) < 8 or len(set(labels.values())) < 2:
         continue
-    profiles.append(dict(id=user, likes=[t for t, r in past if r >= 4][:8],
-                         dislikes=[t for t, r in past if r <= 2][:4],
-                         watched=[t for t, r in past if 2 < r < 4][:8], labels=labels))
+    profiles.append(dict(id=user, likes=[t for t, r in past if r >= 4][:like_limit],
+                         dislikes=[t for t, r in past if r <= 2][:dislike_limit],
+                         watched=[t for t, r in past if 2 < r < 4][:watch_limit], labels=labels))
 json.dump(dict(genres=genres, profiles=profiles), sys.stdout)

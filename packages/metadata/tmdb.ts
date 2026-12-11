@@ -1,6 +1,6 @@
 import { TtlCache } from '../shared/cache.js';
 import type { MetadataStore } from './store.js';
-import { AdaptiveTimeout, currentPriority, PerformanceMetrics, PriorityScheduler, type Priority } from '../shared/performance.js';
+import { AdaptiveTimeout, currentPriority, higherPriority, PerformanceMetrics, PriorityScheduler, type Priority } from '../shared/performance.js';
 
 export class UpstreamUnavailable extends Error {
   statusCode = 503;
@@ -36,7 +36,7 @@ export class TmdbClient {
     const priority = currentPriority();
     const pending = this.pending.get(key);
     if (pending) {
-      if (priority !== 'background') { pending.priority = priority === 'interactive' ? 'interactive' : pending.priority === 'interactive' ? 'interactive' : 'home'; this.scheduler.promote(key,pending.priority); }
+      if (priority !== 'background') { pending.priority = higherPriority(priority, pending.priority); this.scheduler.promote(key,pending.priority); }
       this.metrics.increment('tmdb.coalesced');
       if (cached && staleGrace) return cached.value;
       return pending.promise;

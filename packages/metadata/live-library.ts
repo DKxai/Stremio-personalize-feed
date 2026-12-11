@@ -19,23 +19,36 @@ const tvGenres = (genre: string) => ['Action', 'Adventure'].includes(genre) ? 10
 const names = (values: any[] = [], limit = 12): string[] => values.filter(v => typeof v?.name === 'string').slice(0, limit).map(v => v.name);
 const validDate = (value: unknown) => typeof value === 'string' && Number.isFinite(releaseAge(value));
 const countryMatch = (title: Title, countries: string[]) => title.originCountries?.some(c => countries.includes(c));
-const SNAPSHOT_PREFIX = 'catalog:v3:';
+const SNAPSHOT_PREFIX = 'catalog:v4:';
 const REFRESH_INTERVAL = 30 * 60_000;
 const SNAPSHOT_MAX_AGE = 24 * 60 * 60_000;
 const MAX_BACKGROUND_REFRESHES = 2;
 const RETRY_DELAY = 60_000;
 interface CatalogSnapshot { batch: CandidateBatch; refreshedAt: number }
-interface DiscoveryHit { id: number; adult?: boolean }
+interface DiscoveryHit { id: number; adult?: boolean; genre_ids?: number[]; vote_count?: number; vote_average?: number }
 
 // Reserve one representative from each pool, then fill by reciprocal rank fusion.
 // Agreement across pools carries weight without losing a niche pool on a short shelf.
-function recommendedIds(pages: { results?: DiscoveryHit[] }[]): number[] {
+function recommendedIds(pages: { results?: DiscoveryHit[] }[], preferences: Set<number>): number[] {
+  // Compare lightweight list metadata before spending a detail request. Retain one
+  // representative per source, including niche sources outside the main genre.
+  function relevance(hit: DiscoveryHit, rank: number) {
+    const matches = Array.isArray(hit.genre_ids) && hit.genre_ids.some(id => preferences.has(id));
+    const votes = Math.max(0, Number(hit.vote_count) || 0);
+    const rating = Math.min(10, Math.max(0, Number(hit.vote_average) || 0));
+    const quality = (rating - 6) * votes / (votes + 50);
+    return (matches ? 6 : 0) + quality - rank * 0.55;
+  }
   const leaders = new Set<number>();
   const scores = new Map<number, number>();
   for (const page of pages) {
     const seen = new Set<number>();
-    for (const [rank, hit] of (page.results ?? []).slice(0, 20).entries()) {
-      if (!hit || hit.adult || !Number.isInteger(hit.id) || seen.has(hit.id)) continue;
+    const pool = (page.results ?? []).slice(0, 20)
+      .filter(hit => hit && !hit.adult && Number.isInteger(hit.id))
+      .map((hit, rank) => ({ hit, score: relevance(hit, rank) }))
+      .sort((a, b) => b.score - a.score);
+    for (const [rank, {hit}] of pool.entries()) {
+      if (seen.has(hit.id)) continue;
       if (!seen.size) leaders.add(hit.id);
       seen.add(hit.id);
       scores.set(hit.id, (scores.get(hit.id) ?? 0) + 1 / (60 + rank + 1));
@@ -96,6 +109,7 @@ export interface LibrarySource {
   discoverPage?(profile: Profile, type: MediaType, catalog: CatalogId, page: number, genre?: string, country?: string, sliceOffset?: number): Promise<DiscoverBatch>;
   readonly mode: 'tmdb' | 'fixtures' | 'unconfigured';
   candidates(profile: Profile, type: MediaType, catalog: CatalogId, filters?: Pick<CatalogQuery, 'genre'>): Promise<CandidateBatch>;
+  cachedTitles?(ids: string[], region: string): Promise<Title[]>;
   resolve(id: string, type?: MediaType, region?: string): Promise<Title | undefined>;
   search(query: string, region: string, type?: MediaType, page?: number): Promise<Title[]>;
 }
@@ -109,6 +123,10 @@ export class LiveLibrary implements LibrarySource {
   private readonly detailPending = new Map<string, Promise<Title | undefined>>();
   private readonly pending = new Map<string, Promise<CandidateBatch>>();
   constructor(private readonly client: TmdbClient, private readonly store?: MetadataStore, private readonly now: () => Date = () => new Date(), private readonly tvdb?: TvdbClient) {}
+
+  async cachedTitles(ids: string[], region: string) {
+    return this.store ? this.store.titles(ids, region) : [];
+  }
 
   async resolve(id: string, type?: MediaType, region = 'US'): Promise<Title | undefined> {
     if (!/^tt\d{7,10}$/.test(id)) return undefined;
@@ -414,7 +432,10 @@ export class LiveLibrary implements LibrarySource {
       }
     }
     const pages = await Promise.all(requests);
-    const allIds = catalog === 'recommended' ? recommendedIds(pages) : [];
+    const preferred = (filters.genre ? [filters.genre] : genres)
+      .map(genre => type === 'movie' ? genreIds[genre] : tvGenres(genre))
+      .filter((id): id is number => id !== undefined);
+    const allIds = catalog === 'recommended' ? recommendedIds(pages, new Set(preferred)) : [];
     if (catalog !== 'recommended') {
       const rows = catalog === 'trending'
         ? pages.flatMap(page => (page.results ?? []).slice(0, 20))

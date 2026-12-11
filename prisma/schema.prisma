@@ -8,6 +8,8 @@ datasource db {
 }
 
 model User {
+  hubConnections HubConnection[]
+  hubSettings HubSettings?
   id           String        @id @default(cuid())
   tokenHash    String        @unique
   version      Int           @default(1)
@@ -87,4 +89,19 @@ model WatchedVideo {
 
   @@id([userId, videoId])
   @@index([userId, mediaId])
+}
+
+model HubSettings {
+  userId String @id
+  rules String
+  revision Int @default(1)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model HubConnection {
+  userId String
+  kind String
+  ciphertext String
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@id([userId, kind])
 }
