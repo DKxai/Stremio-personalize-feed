@@ -39,3 +39,39 @@ test('TMDB Retry-After pauses queued lookups and still serves cached titles', as
   assert.deepEqual(await client.get('warm'), { id: 1 });
   assert.equal(calls, before);
 });
+
+test('series lookup shares one read, survives restart and refreshes stale episodes without blocking',async()=>{
+  const id='tt1234567';
+  let time=0, calls=0, release!:()=>void;
+  const gate=new Promise<void>(resolve=>{release=resolve;});
+  const disk=new Map<string,unknown>();
+  const store={read:async(key:string)=>disk.get(key),write:async(key:string,value:unknown)=>{disk.set(key,value);}};
+  const fetcher:typeof fetch=async()=>{
+    calls++;
+    if (calls===2) await gate;
+    return Response.json({meta:{name:'Show',type:'series',id,videos:[{id:id+':1:'+calls}]}});
+  };
+  const first=createCinemetaProvider(fetcher,store,undefined,()=>time);
+  const [a,b]=await Promise.all([first.series!(id),first.series!(id)]);
+  assert.equal(calls,1);
+  assert.equal(a?.videos?.[0]?.id,id+':1:1');
+  assert.deepEqual(a,b);
+  const second=createCinemetaProvider(fetcher,store,undefined,()=>time);
+  assert.deepEqual(await second.series!(id),a);
+  assert.equal(calls,1);
+  time+=16*60_000;
+  assert.deepEqual(await second.series!(id),a);
+  assert.equal(calls,2);
+  release();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal((await second.series!(id))?.videos?.[0]?.id,id+':1:2');
+  time+=25*3600_000;
+  assert.equal((await second.series!(id))?.videos?.[0]?.id,id+':1:3');
+});
+
+test('empty or cross-series metadata is never cached as a valid episode list',async()=>{
+  for (const videos of [[],[{id:'tt9999999:1:1'}]]) {
+    const provider=createCinemetaProvider(async()=>Response.json({meta:{id:'tt1234567',name:'Show',type:'series',videos}}));
+    assert.equal(await provider.series!('tt1234567'),null);
+  }
+});

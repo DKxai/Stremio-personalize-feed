@@ -123,14 +123,26 @@ export class RecommendationEngine {
     const selectSeeds = (ids: Set<string>, skipDisliked = false) => seedFeatures
       .filter(seed => ids.has(seed.id) && (!skipDisliked || !dislikedIds.has(seed.id)))
       .map(seed => seed.values);
-    const positives = selectSeeds(positiveIds);
-    const viewing = selectSeeds(seenIds, true);
-    const saved = selectSeeds(savedIds, true);
+    const positives = selectSeeds(positiveIds, true);
+    // Multiple actions for one film represent one taste signal, at its strongest weight.
+    const viewing = selectSeeds(new Set([...seenIds].filter(id => !positiveIds.has(id))), true);
+    const saved = selectSeeds(new Set([...savedIds].filter(id => !positiveIds.has(id) && !seenIds.has(id))), true);
     const becauseSeeds = selectSeeds(seedIds, true);
     const negatives = selectSeeds(dislikedIds);
     const preferredGenres = new Set(profile.genres);
     const evidence = catalog === 'recommended' ? genreEvidence(positives, negatives) : () => 0;
 
+    // Use the broader history for aggregate evidence and a bounded recent set
+    // for pairwise comparisons (avoids saturating nearest-match scores).
+    const anchors = positives.slice(0, 16);
+    const recentViewing = viewing.slice(0, 8);
+    const recentNegatives = negatives.slice(0, 8);
+    const loved = seeds.filter(t => positiveIds.has(t.id) && !dislikedIds.has(t.id));
+    const directors = new Set(loved.flatMap(t => t.directors));
+    const recurring = new Map<string, number>();
+    for (const title of loved) {
+      for (const tag of new Set(title.keywords)) recurring.set(tag, (recurring.get(tag) ?? 0) + 1);
+    }
     const prefs = feedPreferences(profile);
     const window = releaseWindow(catalog);
     const language = LANGUAGES.find(item => catalog === `lang-${item.id}`);
@@ -168,8 +180,8 @@ export class RecommendationEngine {
         const candidate = reusableFeatures(title);
         const genre = overlap(preferredGenres, candidate.genres);
         const match = catalog === 'because' || catalog === 'genres' ? 0 : Math.max(0,
-          0.6 * genre + 0.4 * bestMatch(candidate, positives) + 0.18 * bestMatch(candidate, viewing)
-          + 0.1 * bestMatch(candidate, saved) - 0.35 * bestMatch(candidate, negatives));
+          0.6 * genre + 0.4 * bestMatch(candidate, anchors) + 0.18 * bestMatch(candidate, recentViewing)
+          + 0.1 * bestMatch(candidate, saved) - 0.35 * bestMatch(candidate, recentNegatives));
         let score: number;
         switch (catalog) {
           case 'because': score = 0.85 * bestMatch(candidate, becauseSeeds) + 0.15 * title.quality; break;
@@ -192,6 +204,10 @@ export class RecommendationEngine {
         // Keep weekly trend ordering dominant. Other rows favor recent Asian content.
         const personalFreshness = Number.isFinite(age) ? Math.max(0, 1 - age / 365) : 0;
         if (catalog === 'recommended') {
+          // Directors and recurring themes survive large casts and long keyword lists.
+          if (title.directors.some(name => directors.has(name))) score += 0.09;
+          const themes = title.keywords.filter(tag => (recurring.get(tag) ?? 0) >= 2);
+          score += Math.min(2, themes.length) * 0.04;
           const languageBoost = preferredLanguageCodes.has(title.originalLanguage ?? '') ? (prefs.preferredLanguages.length < LANGUAGES.length ? 0.18 : 0.08) : 0;
           score += 0.22 * personalFreshness + originWeight * origin + 0.1 * anime + languageBoost;
         }
@@ -256,7 +272,8 @@ export class RecommendationEngine {
         if (recentGenres.length > 4) recentGenres.shift();
       }
     }
-    const output = !previous.length && rotatingCatalogs.has(catalog) ? rotateDiscoveries(result, day, personalRow && origins.length <= 2 ? origins : []) : result;
+    const rotate = catalog !== 'recommended' || (!positives.length && !negatives.length && !viewing.length && !saved.length);
+    const output = rotate && !previous.length && rotatingCatalogs.has(catalog) ? rotateDiscoveries(result, day, personalRow && origins.length <= 2 ? origins : []) : result;
     const annotated = output.map((title, index) => {
       if (showingEpisodes && title.lastEpisode) {
         const { season, episode, date } = title.lastEpisode;
@@ -264,6 +281,12 @@ export class RecommendationEngine {
       }
       if (catalog === 'anime-upcoming') return { ...title, activityNote: `Dự kiến phát sóng ${upcomingDate(title, now)}` };
       if (catalog === 'recent' && title.type === 'series') return { ...title, activityNote: `Mùa mới · ${latestRelease(title, today)}` };
+      if (catalog === 'recommended' && index < 8) {
+        const director = title.directors.find(name => directors.has(name));
+        if (director) return { ...title, activityNote: 'Cùng đạo diễn với phim bạn thích · ' + director };
+        const theme = title.keywords.find(tag => (recurring.get(tag) ?? 0) >= 2);
+        if (theme) return { ...title, activityNote: 'Chủ đề bạn thường thích · ' + theme };
+      }
       const genre = catalog === 'recommended' && index + previous.length < 8 ? title.genres.find(genre => preferredGenres.has(genre)) : undefined;
       return genre ? { ...title, activityNote: `Hợp thể loại bạn chọn · ${genre}` } : title;
     });

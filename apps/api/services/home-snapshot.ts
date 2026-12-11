@@ -28,7 +28,7 @@ export function homePolicy(id: CatalogId) {
 export function homeKey({profile,type,catalog}: HomeIdentity, now: number) {
   // Never share rankings across users, profile versions or days for time-sensitive rows.
   const day = urgent.has(catalog) ? dateOnly(vietnamDate(new Date(now))) : '';
-  return 'home:v2:' + JSON.stringify([profile.id,profile.version,type,catalog,day]);
+  return 'home:v3:' + JSON.stringify([profile.id,profile.version,type,catalog,day]);
 }
 function valid(value: unknown): value is HomeSnapshot {
   if (!value || typeof value !== 'object') return false;

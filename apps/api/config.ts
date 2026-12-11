@@ -1,6 +1,11 @@
 import { httpUrl, parseChannels, type Channel } from './services/stream.js';
 
+import { parseSources, type Source } from './services/sources.js';
+
 export interface Config {
+  sources?: Source[];
+  sportsManifest?: string;
+  sportsOrigins?: string[];
   port: number;
   host: string;
   publicBaseUrl: string;
@@ -37,6 +42,9 @@ export function loadConfig(env = process.env): Config {
   return {
     homeWarm: env.HOME_WARM !== 'false',
     hubProfileId: env.HUB_PROFILE_ID?.trim() || undefined,
+    sources: parseSources(env.STREAM_SOURCES_JSON,streamTimeoutMs),
+    sportsManifest: env.SPORTS_MANIFEST_URL || undefined,
+    sportsOrigins: env.SPORTS_HLS_ORIGINS?.split(',').map(x=>x.trim()).filter(Boolean),
     streamManifest: env.AIOSTREAMS_MANIFEST_URL || undefined,
     streamConfigure: env.AIOSTREAMS_CONFIGURE_URL ? httpUrl(env.AIOSTREAMS_CONFIGURE_URL).href : undefined,
     streamTimeoutMs, channels: parseChannels(env.LIVE_CHANNELS_JSON || '[]'),

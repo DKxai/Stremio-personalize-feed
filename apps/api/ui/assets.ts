@@ -1,6 +1,34 @@
+import { hubScript } from './hub.js';
 export const configureStyle = `
 :root{color-scheme:dark;font-family:system-ui,-apple-system,sans-serif;background:#101018;color:#f2f2fb}*{box-sizing:border-box}body{margin:0}main{max-width:1000px;margin:auto;padding:48px 24px}header{max-width:700px;margin-bottom:28px}.badge{font-size:12px;letter-spacing:2px;color:#b9a1ff}h1{font-size:clamp(32px,5vw,52px);line-height:1.1;margin:18px 0}h2{font-size:21px}h3{margin-top:30px}p,footer{color:#b8b8cb;line-height:1.6}aside{background:#242034;border:1px solid #443755;padding:18px;border-radius:12px;font-size:14px;line-height:1.6}section{margin:32px 0}label{display:block;margin:12px 0 8px}input,select{background:#1c1c2a;color:inherit;border:1px solid #45455b;border-radius:8px;padding:12px;font:inherit;max-width:100%}input[type=search],input[readonly]{width:100%}input[type=checkbox]{accent-color:#a388ff;width:17px;height:17px;margin-right:9px}button,.button{border:0;background:#9876f7;color:#100c22;padding:13px 20px;border-radius:9px;font-weight:700;font-size:15px;cursor:pointer;text-decoration:none;display:inline-block;margin:8px 8px 8px 0}button:disabled{opacity:.5;cursor:wait}.secondary{background:#303044;color:#eee}.choices{display:flex;flex-wrap:wrap;gap:9px}.choices label{border:1px solid #414158;background:#1c1c2a;padding:10px;border-radius:20px;margin:0;display:flex;align-items:center}.choices label:has(input:checked){border-color:#b8a0ff;background:#33294b}.title-list{max-height:310px;overflow:auto;border:1px solid #363648;border-radius:10px;margin-top:12px;padding:8px}.title-list>div{padding:10px;border-bottom:1px solid #363648}.title-list>div>span{display:block}.title-list label{display:inline-flex!important;padding:8px;margin:0;display:flex;align-items:center}.title-list small{color:#9999ae;margin-left:auto;padding-left:12px}#status{min-height:26px;color:#bdaaff}#storage{font-size:14px;color:#e7c583}.cards{display:flex;gap:16px;overflow:auto;padding-bottom:10px}.card{flex:0 0 170px;background:#1d1d2b;border-radius:10px;padding:10px}.card img{width:150px;height:220px;object-fit:cover;border-radius:6px}.card strong{display:block;margin:8px 0;min-height:40px}.card .details{font-size:12px;max-height:100px;overflow:auto}.card button{font-size:12px;padding:7px;margin:3px}.card button.active{background:#c8b7ff}.card button.secondary.active{outline:2px solid #c8b7ff}a{color:#c4afff;overflow-wrap:anywhere}footer{margin-top:50px;font-size:13px}[hidden]{display:none!important}:focus-visible{outline:3px solid #d9caff;outline-offset:3px}@media(max-width:600px){main{padding:28px 16px}.title-list small{font-size:10px}}
 .shell{display:grid;grid-template-columns:248px minmax(0,1fr);min-height:100vh;max-width:1450px;margin:auto}.sidebar{position:sticky;top:0;height:100vh;overflow:auto;border-right:1px solid #303041;background:#14141f;padding:24px 14px}.brand{font-size:18px;letter-spacing:1px;font-weight:800;margin:10px 10px 32px}.brand b{color:#b9a1ff}.brand small{display:block;font-size:10px;color:#9696ab;letter-spacing:1px;margin-top:7px}.nav-label{font-size:10px;font-weight:700;letter-spacing:1.5px;color:#9595ab;margin:24px 10px 8px}.sidebar button{display:block;text-align:left;background:transparent;color:#bbbace;width:100%;font-size:14px;font-weight:500;margin:3px 0;padding:11px 12px;border-radius:7px}.sidebar button[aria-current=page]{background:#33294b;color:#e1d6ff;box-shadow:inset 3px 0 #a388ff}.sidebar button:hover{background:#242438}.shell main{width:100%;max-width:1000px;padding:32px 30px}.shell header h1{font-size:clamp(26px,4vw,38px)}.shell section[data-panel]{border:1px solid #303044;background:#171723;border-radius:14px;padding:22px;margin:18px 0}.settings-card{border:1px solid #37364a;border-radius:10px;padding:16px;background:#1d1d2b}.settings-card h3{margin:0}#preferences>button{position:sticky;bottom:12px;z-index:2;box-shadow:0 4px 20px #101018aa}.shell footer{margin-top:32px}@media(max-width:750px){.shell{display:block}.sidebar{position:sticky;z-index:5;height:auto;display:flex;overflow:auto;gap:5px;padding:7px 10px;top:0;border-right:0;border-bottom:1px solid #303041}.sidebar .brand,.sidebar .nav-label{display:none}.sidebar button{width:auto;flex:none;white-space:nowrap;margin:0;padding:10px}.shell main{padding:18px 12px}.shell section[data-panel]{padding:15px}.shell header{margin-bottom:12px}}
+
+:root{background:#09090b;color:#f3f3f4}
+.shell{grid-template-columns:244px minmax(0,1fr)}
+.sidebar{background:#0e0e11;border-color:#26262a}
+.sidebar button{color:#c1c1ca}
+.sidebar button[aria-current=page]{background:#26262c;color:white;box-shadow:inset 3px 0 #aa94ff}
+.shell main{max-width:990px;padding:38px 32px}
+.shell section[data-panel]{background:#101013;border:1px solid #29292e;border-radius:18px;padding:24px}
+.shell h2{margin:0 0 18px;font-size:23px;letter-spacing:-.6px}
+.shell section h3{margin:22px 0 8px}
+.shell .settings-card,.shell aside,.shell .choices label,.shell input,.shell select,.shell .secondary{background:#1b1b20;border-color:#323238}
+.shell .choices label:has(input:checked){background:#302646;border-color:#ab91f9}
+.shell p,.shell footer{color:#ababba}
+.shell a:not(.button){color:#c2afff}
+.shell .source-row,#engine-pages>div,details,.sports-grid>div{background:#18181d;border:1px solid #303036;border-radius:12px;padding:14px 16px;margin:10px 0}
+.source-row,.actions{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px}
+.fields,.sports-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px 20px}
+.connection input,.fields select,.fields input{display:block;width:100%;margin-top:8px}
+summary{cursor:pointer}
+#engine-pages strong{display:block;margin-bottom:10px}
+#engine-pages a{display:inline-block;margin:0 18px 8px 0}
+.sports-grid a{display:block;padding:12px 0;border-top:1px solid #2d2d33;text-decoration:none}
+.sports-grid>div h3{margin:0 0 16px}
+.on-air{display:inline-block;width:9px;height:9px;border-radius:50%;background:#f65d6d;margin-right:9px}
+#engine-frame{width:100%;height:85dvh;border:none;border-radius:12px;scroll-margin-top:70px}
+#status,#sports-report,.shell code,.source-row,.sports-grid a{overflow-wrap:anywhere}
+@media(max-width:750px){.shell main{padding:14px}.shell section[data-panel]{padding:16px}.fields,.sports-grid{grid-template-columns:minmax(0,1fr)}.source-row select{width:100%}.sidebar button{min-height:44px}.shell button{font-size:14px}#owner-id{overflow-wrap:anywhere}}
 `;
 
 export const configureScript = String.raw`
@@ -137,6 +165,7 @@ $('preferences').addEventListener('submit',async event=>{
     if(data.token) { token=data.token;sessionStorage.setItem('pf-token',token); }
     fillProfile(data.profile);
     showInstallation();
+    if(data.token) void loadHub().catch(error=>status(error.message));
     if(tastesChanged || marketChanged) {
       $('catalog-choice').value = tastesChanged ? 'recommended' : 'trending';
       $('discover-search').value = '';
@@ -186,7 +215,12 @@ async function loadPerformance(){
     append('Làm ấm Home',data.warmer.enabled ? (data.warmer.running?'Đang chạy':'Sẵn sàng') : 'Tắt');
     if(data.tmdb){append('TMDB hàng đợi',data.tmdb.queue.active+' đang chạy / '+data.tmdb.queue.queued+' chờ');append('TMDB timeout (ms)',Object.entries(data.tmdb.timeouts).map(([k,v])=>k+' '+v).join(' · '));}
     append('Stream timeout (ms)',data.stream.movieTimeoutMs+' / '+data.stream.seriesTimeoutMs);
+    for(const [source,stat] of Object.entries(data.stream.providers||{})) {
+      append('Nguồn '+source,'p50 '+stat.p50+' ms · p95 '+stat.p95+' ms · '+stat.count+' lượt · '+stat.errors+' lượt trống hoặc lỗi');
+    }
     const c=data.counters;
+    append('Danh sách tập', (c['episodes.ram']||0)+' từ RAM · '+(c['episodes.sqlite']||0)+' từ ổ đĩa · '+(c['episodes.miss']||0)+' cần tải');
+    append('Tìm nguồn', (c['episode.prefetched']||0)+' tìm trước · '+(c['stream.cache_hit']||0)+' dùng lại · '+(c['stream.early']||0)+' trả sớm');
     append('Home cache trên đĩa', (c['home.disk_hit']||0)+' hit / '+(c['home.miss']||0)+' miss');
     for(const [name,v] of Object.entries(data.latency))append(name,'p50 '+v.p50+' ms · p95 '+v.p95+' ms · '+v.count+' lượt · '+v.errors+' lỗi');
     for(const [name,v] of Object.entries(c))append(name,v);
@@ -194,9 +228,12 @@ async function loadPerformance(){
 }
 $('performance-refresh').addEventListener('click',()=>loadPerformance());
 function navigate(page, push=true) {
-  if(!document.querySelector('[data-nav="'+page+'"]')) page='preferences';
+  if(![...document.querySelectorAll('[data-nav]')].some(el=>el.dataset.nav===page)) page='preferences';
   if(!token && ['preview','install'].includes(page)) page='preferences';
   activePage=page;
+  document.querySelector('header h1').textContent=document.querySelector('[data-nav="'+page+'"]').textContent.trim();
+  document.querySelector('header').hidden=!['preferences','genres','sync','library'].includes(page);
+  $('demo').hidden=page!=='preferences';
   for(const panel of document.querySelectorAll('[data-panel]')) panel.hidden=panel.dataset.panel!==page;
   for(const button of document.querySelectorAll('[data-nav]')) {
     if(button.dataset.nav===page) button.setAttribute('aria-current','page');else button.removeAttribute('aria-current');
@@ -208,6 +245,7 @@ function navigate(page, push=true) {
   if(page==='performance' && library) void loadPerformance();
 }
 for(const button of document.querySelectorAll('[data-nav]')) button.addEventListener('click',()=>navigate(button.dataset.nav));
+${hubScript}
 navigate('preferences',false);
 (async()=>{
   try {
@@ -236,7 +274,7 @@ navigate('preferences',false);
     }
     if(!token) status('Chọn thể loại và phim yêu thích để bắt đầu.');else status('Đã tải cấu hình.');$('save').disabled=false;
     navigate(initialPage,false);
-    if(token) void api('/api/hub').then(hub=>{ $('engine-status').textContent=hub.streamEnabled?'Đã bật stream bridge.':'Chưa cấu hình AIOStreams manifest trên máy chủ.'; if(hub.configureUrl){$('engine-link').href=hub.configureUrl;$('engine-link').hidden=false;} $('live-status').textContent=hub.channelCount+' kênh được cấu hình · '+hub.f1Count+' mục F1.'; }).catch(()=>{});
+    if(token) void loadHub().catch(error=>status(error.message));
   } catch(error) { status(error.message); }
 })();
 `;

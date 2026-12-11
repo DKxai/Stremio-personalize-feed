@@ -30,6 +30,24 @@ export class MetadataStore {
     await this.db.movieMetadata.upsert({ where: { key }, create: { key, ...data }, update: data });
     await this.maintain();
   }
+  async titles(ids: string[], region: string): Promise<Title[]> {
+    if (!ids.length) return [];
+    const rows = await this.db.movieMetadata.findMany({
+      where: { imdbId: { in: ids }, key: { startsWith: region + ':' } },
+      select: { key: true, payload: true },
+    });
+    const titles: Title[] = [];
+    for (const row of rows) {
+      try {
+        const title = JSON.parse(row.payload) as Title;
+        if (row.key === `${region}:${title.type}:${title.id}` && Array.isArray(title.genres)
+          && Array.isArray(title.cast) && Array.isArray(title.directors) && Array.isArray(title.keywords)) {
+          titles.push(title);
+        }
+      } catch { /* Skip a corrupt cached record independently of the rest. */ }
+    }
+    return titles;
+  }
   async title(id: string, type?: MediaType, region = 'US'): Promise<Title | undefined> {
     const row = type
       ? await this.db.movieMetadata.findUnique({ where: { key: `${region}:${type}:${id}` } })
@@ -42,6 +60,7 @@ export class MetadataStore {
     await this.pruneCache('tmdb:', 1200);
     await this.pruneCache('catalog:', 150);
     await this.pruneCache('home:', 200);
+    await this.pruneCache('episodes:', 48);
     const titles = await this.db.movieMetadata.findMany({ select: { key: true }, orderBy: { updatedAt: 'desc' }, skip: 2000 });
     for (let i = 0; i < titles.length; i += 200) await this.db.movieMetadata.deleteMany({ where: { key: { in: titles.slice(i, i + 200).map(r => r.key) } } });
   }

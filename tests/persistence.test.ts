@@ -57,6 +57,10 @@ test('migration upgrades a populated Phase 1 database and backup restores profil
     const original = new LiveLibrary(new TmdbClient({token:'test-private-token'}, undefined, mockTmdb()), store, () => now);
     const initialBatch = await original.candidates(created.profile, 'movie', 'japanese');
     assert(initialBatch.titles.length);
+    const sample = initialBatch.titles[0]!;
+    await store.save(sample,'VN');
+    assert.deepEqual((await store.titles([sample.id,sample.id],'VN')).map(t=>t.id),[sample.id]);
+    assert.deepEqual(await store.titles([sample.id],'JP'),[]);
     const persistedBatch = JSON.parse(JSON.stringify(initialBatch));
 
     // A new process can use SQLite even after the snapshot needs refreshing.

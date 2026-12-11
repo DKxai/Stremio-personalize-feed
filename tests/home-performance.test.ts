@@ -13,7 +13,7 @@ test('first recommended Home hydrates eight details and scroll can access the re
     const url = new URL(String(input));
     if (url.pathname.includes('/discover/')) {
       const offset = (Number(url.searchParams.get('page') ?? 1) - 1) * 20;
-      return Response.json({ total_pages: 3, results: Array.from({ length:20 }, (_, i) => ({id: offset+i+1})) });
+      return Response.json({ total_pages: 3, results: Array.from({ length:20 }, (_, i) => ({id: offset+i+1,genre_ids:[i===10?18:28]})) });
     }
     const id = Number(url.pathname.split('/').at(-1));
     details++;
@@ -22,6 +22,7 @@ test('first recommended Home hydrates eight details and scroll can access the re
   const feed = new FeedService(library);
   const [first,duplicate] = await Promise.all([feed.page(profile,'movie','recommended',{skip:0}),feed.page(profile,'movie','recommended',{skip:0})]);
   assert.equal(first.length,8);
+  assert(first.some(t=>t.id==="tt1000011"),"preferred genre beyond the first eight must enter the detail pool");
   assert.deepEqual(first,duplicate);
   assert.equal(details,8);
   const next = await feed.page(profile,'movie','recommended',{skip:first.length});
@@ -69,4 +70,25 @@ test('short Home reserves niche sources and scroll resumes after the same fused 
     assert.equal(new Set([...first,...second].map(t=>t.id)).size,16);
     assert.deepEqual(await restored.page(profile,'movie','recommended',{skip:16}),[]);
   } finally {await restored.close();}
+});
+
+test('history uses one shared local read and bounds remote lookups to recent evidence',async()=>{
+  const ids=(prefix:number)=>Array.from({length:100},(_,i)=>'tt'+(prefix+i));
+  const likes=ids(1000000),dislikes=ids(2000000),watched=ids(3000000);
+  const p={...profile,likes,dislikes,watched};
+  const batches:string[][]=[],lookups:string[]=[];
+  const feed=new FeedService({
+    mode:'tmdb', search:async()=>[],
+    candidates:async()=>({titles:[],revision:'empty',source:'tmdb'}),
+    cachedTitles:async ids=>{batches.push(ids);return [];},
+    resolve:async id=>{lookups.push(id);return undefined;},
+  });
+  try {
+    await Promise.all([feed.recommend(p,'movie','recommended'),feed.recommend(p,'series','recommended')]);
+    assert.equal(batches.length,1);
+    assert.equal(batches[0]!.length,64+24+40);
+    assert.equal(lookups.length,8+4+8);
+    assert(lookups.includes(dislikes[3]!));
+    assert(!lookups.includes(likes[8]!));
+  } finally {await feed.close();}
 });

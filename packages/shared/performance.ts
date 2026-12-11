@@ -1,7 +1,8 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
-export type Priority = 'interactive' | 'home' | 'background';
-const priorities: Record<Priority, number> = { interactive: 0, home: 1, background: 2 };
+export type Priority = 'interactive' | 'recommended' | 'home' | 'background';
+const priorities: Record<Priority, number> = { interactive: 0, recommended: 1, home: 2, background: 3 };
+export const higherPriority = (a: Priority, b: Priority) => priorities[a] <= priorities[b] ? a : b;
 export class PriorityScope {
   private listeners=new Set<(priority:Priority)=>void>();
   constructor(public priority:Priority) {}

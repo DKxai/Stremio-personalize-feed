@@ -1,6 +1,14 @@
 # Stremio Personalized Feed
 
-Movie + Series + Anime, chạy bằng **Node.js 22, TypeScript, Fastify, Stremio Add-on SDK và Prisma / SQLite**. Không host phim, không cung cấp stream. Các Add-on phát nội dung hiện có vẫn dùng IMDb ID và episode ID từ Cinemeta.
+Movie + Series + Anime, chạy bằng **Node.js 22, TypeScript, Fastify, Stremio Add-on SDK và Prisma / SQLite**. Không host phim. Chủ server có thể kết nối nguồn phát riêng. Các Add-on phát nội dung hiện có vẫn dùng IMDb ID và episode ID từ Cinemeta.
+
+## Personal Hub 0.7.0
+
+- **Dành cho bạn** ưu tiên tải trước các hàng Home khác, học từ lịch sử cục bộ dài hơn và giải thích gợi ý theo đạo diễn hoặc chủ đề.
+- **Mở tập** lấy thẳng danh sách từ Cinemeta, có tùy chọn tìm trước nguồn và trả kết quả sớm. Quản lý ba tầng nguồn, bộ lọc, AIOStreams và thống kê thời gian chờ.
+- **Thể thao** tách live đã kiểm tra HLS và xem lại từ Sports Streams. Lọc F1, bóng đá hoặc môn khác.
+
+Xem [cách bật, giới hạn và kết quả đo](docs/PERSONAL-HUB.md). Cần đặt `HUB_PROFILE_ID` để dùng các nguồn riêng.
 
 Bản **0.4** bổ sung Đã xem / Thư viện riêng, callback Stremio library/player, tìm kiếm Movie/Series và lọc Genre trong Discover. Bản 0.3 bổ sung catalog phim Nhật / J-Drama và ưu tiên Nhật trong profile mới. Bản 0.2 đã thay thư viện mẫu làm nguồn recommendation bằng **TMDB trực tiếp**, thêm xu hướng tuần, tác phẩm mới trong 90 ngày, phim Hàn, Trung và anime. Cần TMDB API Read Access Token của chủ server. **Thiếu token sẽ hiện trạng thái chưa cấu hình và trả 503 cho feed trực tiếp; không âm thầm dùng phim cũ làm dữ liệu mới.** `DEMO_MODE=true` chỉ dành cho demo offline, với các mục xu hướng/mới để trống.
 
@@ -43,9 +51,9 @@ Xu hướng lấy từ bảng tuần TMDB. Nền tảng được giới hạn �
 
 ## Recommendation và giới hạn tài nguyên
 
-Candidate generator tìm Movie/TV, genres, quốc gia, anime và dữ liệu tuần. Các pool được xen kẽ để phim Hàn, Trung, anime không bị loại hết bởi giới hạn request. Tối đa 40 ứng viên cho lô gợi ý ban đầu; đây không phải toàn bộ thư viện phim. Titles thiếu IMDb mapping bị bỏ để giữ tương thích streaming Add-on.
+Candidate generator tìm Movie/TV, genres, quốc gia, anime và dữ liệu tuần. Các pool được xen kẽ để phim Hàn, Trung, anime không bị loại hết bởi giới hạn request. Hàng Dành cho bạn bắt đầu với tám ứng viên, sau đó tải thêm khi cuộn. Titles thiếu IMDb mapping bị bỏ để giữ tương thích streaming Add-on.
 
-Ranking ổn định, xoay tối đa ba gợi ý khám phá trong tám vị trí đầu khi đủ ứng viên. Mỗi catalog có chiến lược riêng: Jaccard genres/cast/directors/keywords, positive/negative affinity, độ mới, quốc gia yêu thích, anime, Bayesian rating và diversity penalty. Favorites, likes, saved, watched/started và dislikes được loại khỏi danh sách đề xuất; vẫn tìm được trong Search và các danh sách riêng. Hàng tập mới có thể đưa trở lại bộ đã lưu hoặc đã xem. Watched là tín hiệu tương đồng yếu hơn Like, saved yếu hơn watched. Tín hiệu dislike cũng làm giảm độ tương đồng. Không dùng random.
+Hàng Dành cho bạn hạn chế xoay gợi ý khám phá khi đã có tín hiệu lịch sử. Mỗi catalog có chiến lược riêng: Jaccard genres/cast/directors/keywords, positive/negative affinity, độ mới, quốc gia yêu thích, anime, Bayesian rating và diversity penalty. Favorites, likes, saved, watched/started và dislikes được loại khỏi danh sách đề xuất; vẫn tìm được trong Search và các danh sách riêng. Hàng tập mới có thể đưa trở lại bộ đã lưu hoặc đã xem. Watched là tín hiệu tương đồng yếu hơn Like, saved yếu hơn watched. Tín hiệu dislike cũng làm giảm độ tương đồng. Không dùng random.
 
 Hybrid item co-occurrence có trọng số nhỏ trong Recommended/Top/Gems: chỉ dùng ứng viên được **ít nhất ba profile khác nhau** có sở thích giao nhau cùng thích. Dữ liệu ít thì quay về content-based. Đây là baseline cộng tác, chưa phải mô hình học máy đã được đánh giá độ chính xác bằng hành vi thật.
 

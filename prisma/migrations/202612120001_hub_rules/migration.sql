@@ -1,0 +1,14 @@
+CREATE TABLE "HubSettings" (
+  "userId" TEXT NOT NULL PRIMARY KEY,
+  "rules" TEXT NOT NULL,
+  "revision" INTEGER NOT NULL DEFAULT 1,
+  FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+CREATE TABLE "HubConnection" (
+  "userId" TEXT NOT NULL,
+  "kind" TEXT NOT NULL,
+  "ciphertext" TEXT NOT NULL,
+  PRIMARY KEY ("userId","kind"),
+  FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE
+);
