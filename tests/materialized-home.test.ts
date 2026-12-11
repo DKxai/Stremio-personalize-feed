@@ -131,3 +131,47 @@ test('source slice cursor continues within a single source page and preserves ex
     assert.equal(new Set(all.map(t=>t.id)).size,40);
   }finally{await service.close();for(const t of titles)t.genres=['Drama'];}
 });
+
+test('a changed source round after restart recovers newly inserted titles before the stored offset', async () => {
+  const store = new MemoryStore();
+  const oldOrder = '1'.repeat(64), newOrder = '2'.repeat(64);
+  const offsets: Array<number|undefined> = [];
+  const source: LibrarySource = {
+    ...makeSource(()=>{}),
+    async homeCandidates() {
+      return {titles:titles.slice(0,8), source:'tmdb', revision:'old', more:true, nextOffset:8, sourceOrder:oldOrder};
+    },
+    async discoverPage(_profile,_type,_id,_page,_genre,_country,offset) {
+      offsets.push(offset);
+      const reordered = [titles[39]!,...titles.slice(0,39)];
+      return {titles:offset === undefined ? reordered : reordered.slice(offset), more:false, sourceOrder:newOrder};
+    },
+  };
+  const firstService = new FeedService(source,undefined,Date.now,store);
+  const first = await firstService.page(profile,'movie','recommended',{skip:0});
+  await firstService.close();
+  const nextService = new FeedService(source,undefined,Date.now,store);
+  try {
+    const next = await nextService.page(profile,'movie','recommended',{skip:first.length});
+    const last = await nextService.page(profile,'movie','recommended',{skip:first.length+next.length});
+    assert.deepEqual(offsets,[8,undefined]);
+    assert.equal(new Set([...first,...next,...last].map(t=>t.id)).size,40);
+  } finally {await nextService.close();}
+});
+
+test('Home fills a sparse first screen after exclusions and keeps the retry identical', async () => {
+  const restricted={...profile, watched:titles.slice(0,7).map(t=>t.id)};
+  const source:LibrarySource={
+    ...makeSource(()=>{}),
+    async homeCandidates(){return {titles:titles.slice(0,8),source:'tmdb',revision:'one',more:true,nextOffset:8};},
+    async discoverPage(){return {titles:titles.slice(8,14),more:false};},
+  };
+  const feed=new FeedService(source,undefined,Date.now,new MemoryStore());
+  try {
+    const first=await feed.page(restricted,'movie','recommended',{skip:0});
+    assert.equal(first.length,7);
+    assert(first.every(t=>!restricted.watched.includes(t.id)));
+    assert.deepEqual(await feed.page(restricted,'movie','recommended',{skip:0}),first);
+    assert.deepEqual(await feed.page(restricted,'movie','recommended',{skip:7}),[]);
+  } finally {await feed.close();}
+});

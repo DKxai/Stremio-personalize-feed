@@ -7,7 +7,7 @@ import { catalogViews } from '../packages/recommendation/views.js';
 import type { Profile } from '../packages/shared/types.js';
 
 const profile: Profile = { id:'perf', version:1, genres:['Drama'], favorites:[], likes:[], dislikes:[], watched:[] };
-test('first Home hydrates at most 16 details and scroll can access the remaining first-round titles', async () => {
+test('first recommended Home hydrates eight details and scroll can access the remaining first-round titles', async () => {
   let details = 0;
   const library = new LiveLibrary(new TmdbClient({ token:'test' }, undefined, async input => {
     const url = new URL(String(input));
@@ -21,9 +21,9 @@ test('first Home hydrates at most 16 details and scroll can access the remaining
   }));
   const feed = new FeedService(library);
   const [first,duplicate] = await Promise.all([feed.page(profile,'movie','recommended',{skip:0}),feed.page(profile,'movie','recommended',{skip:0})]);
-  assert.equal(first.length,16);
+  assert.equal(first.length,8);
   assert.deepEqual(first,duplicate);
-  assert.equal(details,16);
+  assert.equal(details,8);
   const next = await feed.page(profile,'movie','recommended',{skip:first.length});
   assert(next.length > 0);
   assert.equal(new Set([...first,...next].map(t=>t.id)).size,first.length+next.length);
@@ -35,4 +35,38 @@ test('compact Home moves extra shelves into Discover and Gameshow is opt-in', ()
   assert(compact.find(v=>v.id==='gameshow')?.home);
   assert.equal(compact.find(v=>v.id==='lang-en')?.home,false);
   assert(compact.find(v=>v.id==='anime-episodes')?.home);
+});
+
+test('short Home reserves niche sources and scroll resumes after the same fused prefix across restart', async () => {
+  const hydrated: number[] = [];
+  const fetcher: typeof fetch = async input => {
+    const url = new URL(String(input));
+    if (url.pathname.includes('/discover/')) {
+      const niche = url.searchParams.get('with_genres') === '16';
+      const list = niche ? [91,92,93,94] : [1,2,3,4,5,6,7,8,9,10,11,12];
+      return Response.json({total_pages:1,results:list.map(id=>({id}))});
+    }
+    const id = Number(url.pathname.split('/').at(-1));
+    hydrated.push(id);
+    return Response.json({title:'Film '+id, release_date:'2024-01-01', imdb_id:'tt'+(1000000+id), genres:[{id:18}]});
+  };
+  const rows = new Map<string,unknown>();
+  const store = {read:async(key:string)=>rows.get(key), write:async(key:string,value:unknown)=>{rows.set(key,structuredClone(value));}};
+  const build = () => new FeedService(new LiveLibrary(new TmdbClient({token:'fixture'},undefined,fetcher)),undefined,Date.now,store);
+  const firstService=build();
+  const first=await firstService.page(profile,'movie','recommended',{skip:0});
+  assert.equal(first.length,8);
+  assert(first.some(t=>t.id==='tt1000091'));
+  const prefix = new Set(hydrated);
+  await firstService.close();
+  hydrated.length=0;
+  const restored=build();
+  try {
+    assert.deepEqual(await restored.page(profile,'movie','recommended',{skip:0}),first);
+    const second=await restored.page(profile,'movie','recommended',{skip:first.length});
+    assert.equal(second.length,8);
+    assert(hydrated.every(id=>!prefix.has(id)));
+    assert.equal(new Set([...first,...second].map(t=>t.id)).size,16);
+    assert.deepEqual(await restored.page(profile,'movie','recommended',{skip:16}),[]);
+  } finally {await restored.close();}
 });

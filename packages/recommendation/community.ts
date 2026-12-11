@@ -22,6 +22,7 @@ export class CommunitySignals {
   private readonly cache = new TtlCache<{ userId: string; mediaId: string }[]>(1, 300_000);
   constructor(private readonly db: PrismaClient) {}
   async scores(profile: Profile) {
+    if (!profile.favorites.length && !profile.likes.length) return new Map<string, number>();
     let signals = this.cache.get('all');
     if (!signals) {
       const [favorites, likes] = await Promise.all([

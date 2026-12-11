@@ -18,17 +18,18 @@ const features = (title: Title) => ({
   keywords: new Set(title.keywords),
 });
 
-type Features = ReturnType<typeof features> & { signature: string };
+type Features = ReturnType<typeof features> & { key: number };
+let nextFeatureKey = 0;
 // Stable content signatures allow reuse across profile versions and catalog batches.
 const featureCache = new TtlCache<Features>(1800, 3_600_000);
 const affinityCache = new TtlCache<number>(12000, 3_600_000);
 function reusableFeatures(title: Title): Features {
   const signature=JSON.stringify([title.genres,title.cast,title.directors,title.keywords]);
   const cached=featureCache.get(signature); if(cached) return cached;
-  const value={...features(title),signature}; featureCache.set(signature,value); return value;
+  const value={...features(title),key:++nextFeatureKey}; featureCache.set(signature,value); return value;
 }
 function affinity(a:Features,b:Features) {
-  const key=JSON.stringify(a.signature < b.signature ? [a.signature,b.signature] : [b.signature,a.signature]);
+  const key = a.key < b.key ? a.key + ':' + b.key : b.key + ':' + a.key;
   const cached=affinityCache.get(key); if(cached!==undefined) return cached;
   const score=.50*overlap(a.genres,b.genres)+.25*overlap(a.people,b.people)+.25*overlap(a.keywords,b.keywords);
   affinityCache.set(key,score); return score;
@@ -41,6 +42,45 @@ function bestMatch(candidate: Features, seeds: Features[]): number {
     best = Math.max(best, score);
   }
   return best;
+}
+
+// Give each expressed interest diminishing marginal utility as it gains shelf exposure.
+// Normalize each seed's contribution so a many-genre title doesn't dominate the profile.
+function genreInterests(chosen: Set<string>, positives: Features[], viewed: Features[], saved: Features[]) {
+  const mass = new Map<string, number>();
+  const add = (genre: string, weight: number) => mass.set(genre, (mass.get(genre) ?? 0) + weight);
+  for (const genre of chosen) add(genre, 2);
+  const addSeeds = (seeds: Features[], weight: number) => {
+    for (const seed of seeds) for (const genre of seed.genres) add(genre, weight / seed.genres.size);
+  };
+  addSeeds(positives, 2);
+  addSeeds(viewed, 0.6);
+  addSeeds(saved, 0.3);
+  const max = Math.max(1, ...mass.values());
+  for (const [genre, value] of mass) mass.set(genre, value / max);
+  return mass;
+}
+
+// A shrunk estimate of signed preference complements the strongest individual match.
+// Repeated likes build confidence; repeated dislikes act even with no positive seeds.
+function genreEvidence(positives: Features[], negatives: Features[]) {
+  const positive = new Map<string, number>();
+  const negative = new Map<string, number>();
+  const count = (seeds: Features[], counts: Map<string, number>) => {
+    for (const seed of seeds) for (const genre of seed.genres) {
+      counts.set(genre, (counts.get(genre) ?? 0) + 1 / Math.sqrt(seed.genres.size));
+    }
+  };
+  count(positives, positive);
+  count(negatives, negative);
+  return (genres: ReadonlySet<string>) => {
+    let score = 0;
+    for (const genre of genres) {
+      const likes = positive.get(genre) ?? 0, dislikes = negative.get(genre) ?? 0;
+      score += (likes - dislikes) / (3 + likes + dislikes);
+    }
+    return score / Math.max(1, genres.size);
+  };
 }
 
 const rotatingCatalogs = new Set<CatalogId>(['recommended', 'japanese', 'korean', 'chinese', 'lang-ko', 'lang-en', 'lang-ja', 'lang-zh', 'anime', 'because', 'gems']);
@@ -89,6 +129,7 @@ export class RecommendationEngine {
     const becauseSeeds = selectSeeds(seedIds, true);
     const negatives = selectSeeds(dislikedIds);
     const preferredGenres = new Set(profile.genres);
+    const evidence = catalog === 'recommended' ? genreEvidence(positives, negatives) : () => 0;
 
     const prefs = feedPreferences(profile);
     const window = releaseWindow(catalog);
@@ -141,7 +182,7 @@ export class RecommendationEngine {
           }
           case 'recent': score = 0.45 * match + 0.25 * title.quality + 0.3 * (1 - age / 90); break;
           case 'new30': case 'new60': case 'new90': case 'anime-new': score = 0.55 * match + 0.3 * title.quality + 0.15 * title.popularity; break;
-          case 'recommended': score = 0.65 * match + 0.30 * title.quality + 0.05 * title.popularity; break;
+          case 'recommended': score = 0.65 * match + 0.30 * title.quality + 0.05 * title.popularity + 0.24 * evidence(candidate.genres); break;
           case 'top': score = 0.65 * match + 0.35 * title.quality; break;
           default: score = 0.75 * match + 0.15 * title.quality + 0.10 * title.popularity;
         }
@@ -170,13 +211,29 @@ export class RecommendationEngine {
     if (catalog === 'trending' || catalog === 'genres' || catalog === 'top' || showingEpisodes || catalog === 'anime-upcoming') {
       for (const row of ranked) result.push(row.title);
     } else {
+      const interests = catalog === 'recommended' ? genreInterests(preferredGenres, positives, viewing, saved) : new Map<string, number>();
+      const exposures = new Map<string, number>();
+      const observe = (genres: ReadonlySet<string>) => {
+        for (const genre of genres) if (interests.has(genre)) exposures.set(genre, (exposures.get(genre) ?? 0) + 1);
+      };
       const recentGenres = previous.slice(-4).map(t => new Set(t.genres));
+      for (const genres of recentGenres) observe(genres);
       const recentLanguages = previous.slice(-3).map(t => t.originalLanguage ?? '');
       while (ranked.length) {
+        const maxBonus = interests.size > 1 && result.length + previous.length > 0 ? 0.12 : 0;
         let bestIndex = 0;
         let bestScore = -Infinity;
         for (let index = 0; index < ranked.length; index++) {
           const candidate = ranked[index]!;
+          // Rows are sorted by relevance here. Even the largest possible interest
+          // bonus cannot make the rest competitive once this bound is crossed.
+          if (candidate.score + maxBonus < bestScore) break;
+          let coverage = 0;
+          if (maxBonus) {
+            for (const genre of candidate.genres) {
+              coverage = Math.max(coverage, (interests.get(genre) ?? 0) / (1 + (exposures.get(genre) ?? 0)));
+            }
+          }
           let repetition = 0;
           for (const genres of recentGenres) {
             repetition = Math.max(repetition, overlap(candidate.genres, genres));
@@ -184,7 +241,7 @@ export class RecommendationEngine {
           const language = candidate.title.originalLanguage;
           const languageRepetition = catalog === 'recommended' && result.length + previous.length >= 2 && language
             ? 0.04 * recentLanguages.filter(previous => previous === language).length : 0;
-          const adjusted = candidate.score - 0.06 * repetition - languageRepetition;
+          const adjusted = candidate.score + maxBonus * coverage - 0.06 * repetition - languageRepetition;
           if (adjusted > bestScore) {
             bestIndex = index;
             bestScore = adjusted;
@@ -192,6 +249,7 @@ export class RecommendationEngine {
         }
         const selected = ranked.splice(bestIndex, 1)[0]!;
         result.push(selected.title);
+        observe(selected.genres);
         recentGenres.push(selected.genres);
         recentLanguages.push(selected.title.originalLanguage ?? '');
         if (recentLanguages.length > 3) recentLanguages.shift();

@@ -11,6 +11,8 @@ export class HomeWarmer {
   private readonly prefetched = new TtlCache<boolean>(100,30*60_000);
   private timer?: ReturnType<typeof setInterval>;
   private pending?: Promise<void>;
+  private firstRowTimer?: ReturnType<typeof setTimeout>;
+  private nextEarlyWarm = 0;
   private closed=false;
   constructor(private readonly feed:FeedService,private readonly lookup:(id:string)=>Promise<Profile|null>,
     private readonly metadata:MetadataProvider,private readonly metrics:PerformanceMetrics,
@@ -28,15 +30,26 @@ export class HomeWarmer {
     const entry=existing?.version===profile.version?existing:{id:profile.id,expires:0,cursor:0,version:profile.version};
     entry.expires=profile.id===this.owner?Infinity:Date.now()+45*60_000;
     this.active.set(profile.id,entry);
+    // Coalesce profile edits and manifest/catalog bursts. The normal round-robin
+    // keeps serving other profiles even when one profile changes repeatedly.
+    if (this.timer && existing?.version !== profile.version && !this.firstRowTimer) {
+      const wait = Math.max(250, this.nextEarlyWarm - Date.now());
+      this.firstRowTimer = setTimeout(() => {
+        this.firstRowTimer = undefined;
+        this.nextEarlyWarm = Date.now() + 5000;
+        void this.tick(profile.id);
+      }, wait);
+      this.firstRowTimer.unref();
+    }
     while(this.active.size>4) {
       const oldest=[...this.active.keys()].find(id=>id!==this.owner);
       if(!oldest) break; this.active.delete(oldest);
     }
   }
-  tick() {
+  tick(preferredId?: string) {
     if(!this.enabled || this.closed || this.pending) return this.pending;
     for(const [id,item] of this.active) if(item.expires<Date.now()) this.active.delete(id);
-    const entry=this.active.values().next().value;
+    const entry=(preferredId && this.active.get(preferredId)) || this.active.values().next().value;
     if(!entry) return;
     this.active.delete(entry.id); this.active.set(entry.id,entry);
     this.pending=withPriority('background',async()=>{
@@ -68,5 +81,5 @@ export class HomeWarmer {
     return this.pending;
   }
   stats(){return {enabled:this.enabled,activeProfiles:this.active.size,running:Boolean(this.pending),intervalSeconds:30};}
-  async close(){this.closed=true;if(this.timer)clearInterval(this.timer);await this.pending;}
+  async close(){this.closed=true;if(this.timer)clearInterval(this.timer);if(this.firstRowTimer)clearTimeout(this.firstRowTimer);await this.pending;}
 }

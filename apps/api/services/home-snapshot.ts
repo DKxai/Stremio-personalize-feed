@@ -13,6 +13,7 @@ export interface HomeSnapshot {
   titles: Title[];
   nextPage: number;
   sourceOffset?: number;
+  sourceOrder?: string;
   finished: boolean;
   generatedAt: number;
 }
@@ -27,12 +28,13 @@ export function homePolicy(id: CatalogId) {
 export function homeKey({profile,type,catalog}: HomeIdentity, now: number) {
   // Never share rankings across users, profile versions or days for time-sensitive rows.
   const day = urgent.has(catalog) ? dateOnly(vietnamDate(new Date(now))) : '';
-  return 'home:v1:' + JSON.stringify([profile.id,profile.version,type,catalog,day]);
+  return 'home:v2:' + JSON.stringify([profile.id,profile.version,type,catalog,day]);
 }
 function valid(value: unknown): value is HomeSnapshot {
   if (!value || typeof value !== 'object') return false;
   const row = value as HomeSnapshot;
   return Array.isArray(row.titles) && row.titles.length <= 100 && row.titles.every(t=>t && /^tt\d{7,10}$/.test(t.id) && typeof t.name === 'string' && ['movie','series'].includes(t.type))
+    && (row.sourceOrder === undefined || (typeof row.sourceOrder === 'string' && /^[a-f0-9]{64}$/.test(row.sourceOrder)))
     && Number.isInteger(row.nextPage) && row.nextPage >= 1 && row.nextPage <= 4 && (row.sourceOffset===undefined || Number.isInteger(row.sourceOffset) && row.sourceOffset>0 && row.sourceOffset<=200) && typeof row.finished === 'boolean' && Number.isFinite(row.generatedAt);
 }
 
