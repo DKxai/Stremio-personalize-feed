@@ -166,7 +166,7 @@ export class LinkedAccountService {
       // Fetched here rather than in each driver: Stremio needs the manifest to
       // store, and the fingerprint has to describe exactly what was pushed.
       const manifests = await fetchManifests(urls);
-      const fingerprint=(mode ? 'batch-' : '') + manifestSetFingerprint(manifests.map(m=>m.manifest));
+      const fingerprint=(mode ? 'batch-v5-' : '') + manifestSetFingerprint(manifests.map(m=>m.manifest));
       if(changedOnly && (!account.autoPush || (account.lastStatus==='ok' && account.lastPushedManifestHash===fingerprint)))
         return {outcomes:[]};
       const result = await getPlatform(account.platform).push(

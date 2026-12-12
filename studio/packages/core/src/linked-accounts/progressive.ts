@@ -1,19 +1,35 @@
-// The first address replaces the original add-on. Only it advertises catalogs,
-// metadata, subtitles and activity events. All others are stream-only.
 import type { Manifest } from '../db/schemas.js';
 
+// URLs and companion IDs stay stable across a V4 upgrade. "now" replaces the
+// primary URL so older installations still receive merged subtitles on "uhd".
 export const batches = {
-  uhd: '4K',
-  uhd2: '4K +',
-  fhd: 'FHD',
-  fhd2: 'FHD +',
-  hd: 'HD',
+  now: 'Nguồn đầu tiên',
+  uhd2: '4K tiếp theo',
+  fhd: 'Nguồn tiếp theo 1',
+  fhd2: 'Nguồn tiếp theo 2',
+  hd: 'Nguồn tiếp theo 3',
   more: 'Thêm nguồn',
 } as const;
+export const subBatches = {
+  subdl: 'SubDL',
+  subsource: 'SubSource',
+  opensubs: 'OpenSubtitles',
+  ai: 'AI · Tiếng Việt',
+} as const;
 export type Batch = keyof typeof batches;
+export type SubBatch = keyof typeof subBatches;
+export type InstallBatch = Batch | SubBatch;
 export const batchIds = Object.keys(batches) as Batch[];
-
-export function batchUrl(input: string, batch: Batch) {
+export const subBatchIds = Object.keys(subBatches) as SubBatch[];
+export const installation = { ...batches, ...subBatches };
+export function installIds(base: Pick<Manifest, 'resources'>): InstallBatch[] {
+  return base.resources.some(
+    (r) => (typeof r === 'string' ? r : r.name) === 'subtitles'
+  )
+    ? [...batchIds, ...subBatchIds]
+    : batchIds;
+}
+export function batchUrl(input: string, batch: InstallBatch) {
   const url = new URL(input);
   const variants = url.searchParams.get('v');
   url.search = '';
@@ -27,25 +43,36 @@ export function batchUrl(input: string, batch: Batch) {
   return url.href;
 }
 
-export function batchManifest(base: Manifest, batch: Batch): Manifest {
+export function batchManifest(
+  base: Manifest,
+  batch: InstallBatch | 'uhd'
+): Manifest {
+  if (batch === 'now' || batch === 'uhd')
+    return { ...base, name: base.name + ' · Nhanh' };
+  const subtitles = Object.hasOwn(subBatches, batch);
   const resources = base.resources.filter((r) =>
-    typeof r === 'string'
-      ? r === 'stream'
-      : r.name === 'stream' && !r.idPrefixes?.includes('pf-tv-')
+    subtitles
+      ? (typeof r === 'string' ? r : r.name) === 'subtitles'
+      : typeof r === 'string'
+        ? r === 'stream'
+        : r.name === 'stream' && !r.idPrefixes?.includes('pf-tv-')
   );
   const types = [
     ...new Set(
       resources.flatMap((r) => (typeof r === 'string' ? base.types : r.types))
     ),
   ];
-  const name = base.name + ' · ' + batches[batch];
-  if (batch === 'uhd') return { ...base, name };
+  const name = subtitles
+    ? subBatches[batch as SubBatch]
+    : base.name + ' · ' + installation[batch];
   return {
     id: base.id + '.batch.' + batch,
     name,
     version: base.version,
     logo: base.logo,
-    description: 'Nguồn phát theo nhóm chất lượng · Personal Hub Studio',
+    description: subtitles
+      ? 'Phụ đề · Personal Hub Studio'
+      : 'Tải từng nguồn · Personal Hub Studio',
     resources,
     types,
     catalogs: [],

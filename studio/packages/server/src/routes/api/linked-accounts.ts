@@ -1,5 +1,7 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
+import {models, type Model} from '../stremio/models.js';
+import {testAccount,aiStatus} from '../stremio/translation.js';
 import {
   APIError,
   constants,
@@ -163,6 +165,36 @@ router.post(
   '/push',
   handle(async (_req, uuid) => LinkedAccountService.pushAll(uuid))
 );
+
+router.post('/translation',requireAdmin, (req,res,next)=>{
+  res.set('Cache-Control','private, no-store');
+  next();
+},handle(async(req,uuid)=>{
+  const locals=req.app.locals;
+  if(!locals.personalOrigin || req.get('origin')!==locals.personalOrigin || !locals.hasPersonal?.(uuid))
+    throw new APIError(constants.ErrorCode.FORBIDDEN,403,'Owner only');
+  const parsed=z.object({
+    action:z.enum(['read','test','enable','remove','disable']),
+    model:z.enum(Object.keys(models) as [Model,...Model[]]).optional(),
+    key:z.string().trim().min(4).max(1024).regex(/^[!-~]+$/).optional(),
+    region:z.string().trim().max(50).regex(/^[a-zA-Z0-9-]*$/).optional(),
+  }).strict().safeParse(req.body);
+  if(!parsed.success) throw new APIError(constants.ErrorCode.BAD_REQUEST,400,'Kiểm tra model, khóa và vùng dịch vụ.');
+  const input=parsed.data;
+  let test;
+  if (input.action==='test') {
+    const account=locals.translationAccount(uuid);
+    if(!account) throw new APIError(constants.ErrorCode.BAD_REQUEST,400,'Chưa có khóa.');
+    test=await testAccount(account);
+  } else if(input.action==='disable') {
+    await locals.selectPersonal(uuid,undefined,false);
+  } else if(input.action!=='read') {
+    if (!input.model) throw new APIError(constants.ErrorCode.BAD_REQUEST,400,'Chưa chọn model.');
+    try { await locals.configureAI(uuid,input); }
+    catch { throw new APIError(constants.ErrorCode.BAD_REQUEST,400,'Không lưu được. Kiểm tra khóa và hồ sơ đang dùng.'); }
+  }
+  return {...locals.aiSettings(uuid),status:aiStatus(uuid),test};
+}));
 
 router.post('/personal',requireAdmin,handle(async(req,uuid)=>{
   const {personalOrigin,selectPersonal}=req.app.locals;

@@ -822,7 +822,7 @@ export interface InstallProps {
 }
 
 // Personal Hub · 2026-12-12. Directly bind the selected Studio configuration.
-import { batches, batchIds, batchUrl } from '../../../../core/src/linked-accounts/progressive';
+import { installation, type InstallBatch, batchUrl } from '../../../../core/src/linked-accounts/progressive';
 import { PersonalCatalogs } from './personal-catalogs';
 export function StremioInstall({
   encodedManifest,
@@ -860,7 +860,7 @@ export function StremioInstall({
               intent="primary"
               className="w-full shadow-md"
             >
-              Install to Stremio
+              Cài bản gộp · Chờ đủ nguồn
             </Button>
             <Button
               onClick={() =>
@@ -904,12 +904,12 @@ export function StremioInstall({
           </p>
           <CompatibleClientLogos />
           {manifestUrl && <details className="rounded-lg border border-gray-700 p-3 text-sm">
-            <summary className="cursor-pointer font-medium">Tải từng nguồn trong Stremio</summary>
-            <p className="my-2 text-gray-400">Lưu cấu hình rồi chọn Bật tải từng nguồn trong Linked accounts. Nếu cài thủ công, gỡ bản gộp và cài đủ 6 mục theo thứ tự dưới đây. Chọn All để xem kết quả.</p>
+            <summary className="cursor-pointer font-medium">Cài nhanh V5 · Tách nguồn và phụ đề</summary>
+            <p className="my-2 text-gray-400">Lưu cấu hình rồi chọn Bật tải từng nguồn trong Linked accounts. Nếu cài thủ công, gỡ bản gộp hoặc bộ cũ rồi cài 6 mục nguồn. Nếu cấu hình có addon phụ đề, cài thêm các mục phụ đề muốn dùng. Tải song song sẽ bỏ qua nhóm điều kiện và tải trước. Chọn All để xem kết quả.</p>
             <div className="grid grid-cols-2 gap-2">
-              {batchIds.map((b,i) => <Button key={b} intent="gray-outline"
+              {(Object.keys(installation) as InstallBatch[]).map((b,i) => <Button key={b} intent="gray-outline"
                 onClick={() => window.open(batchUrl(manifestUrl,b).replace(/^https?:/, 'stremio:'))}>
-                {i+1}. {batches[b]}
+                {i+1}. {installation[b]}
               </Button>)}
             </div>
           </details>}

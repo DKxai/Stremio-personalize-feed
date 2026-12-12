@@ -22,9 +22,9 @@ test('standalone Studio protects the owner, saves a config and keeps the new fee
   const old = join(dir, 'legacy.db');
   await writeFile(old, 'untouched');
   const password = randomBytes(16).toString('hex');
-  const counts = { fast: 0, slow: 0, subs: 0 };
+  const counts = { fast: 0, slow: 0, subs: 0, late:0 };
   let holdManifest = false, delayedManifests = 0;
-  const gate = Promise.withResolvers();
+  let gate = Promise.withResolvers();
   const mock = httpServer(async (req, res) => {
     const name = req.url.split('/')[1];
     const json = data => res.writeHead(200, {'Content-Type':'application/json'}).end(JSON.stringify(data));
@@ -34,9 +34,19 @@ test('standalone Studio protects the owner, saves a config and keeps the new fee
     }
     if (req.url.endsWith('/manifest.json')) return json({
       id:'test.'+name, name, version:'1.0.0', catalogs:[], types:['movie','series'],
-      resources:[name==='subs'?'subtitles':'stream']
+      resources:[name==='subs'||name==='late'?'subtitles':'stream']
     });
     counts[name]++;
+    if(name==='late'){
+      if(!req.url.includes('delayed')) return json({subtitles:[]});
+      await wait(350);
+      return json({subtitles:[
+        {id:'1',lang:'eng',url:'https://opensubtitles-v3.strem.io/source.vtt'},
+        {id:'1',lang:'eng',url:'https://dl.subdl.com/source.srt'},
+        {id:'2',lang:'eng',url:'https://unknown.example/source.srt'}
+      ]});
+    }
+    if(name==='subs' && req.url.includes('delayed'))return json({subtitles:[{id:'vi',lang:'vie',url:'https://example.org/vi.srt'}]});
     if (name==='subs') return json({subtitles:counts.subs === 1 ? null : [
       {id:'1',url:'https://example.org/en.srt',lang:'eng'},
       {id:'2',url:'https://example.org/vi.srt',lang:'vie'}
@@ -149,7 +159,7 @@ test('standalone Studio protects the owner, saves a config and keeps the new fee
   }
   await start();
   assert.equal((await call('/')).headers.get('location'), '/stremio/configure');
-  assert.equal((await (await call('/health')).json()).build,'studio-fast-v4');
+  assert.equal((await (await call('/health')).json()).build,'studio-live-v5');
   assert.equal((await call('/manifest.json')).headers.get('location'),'/stremio/manifest.json');
   assert.ok(!(await session()).ok);
   assert.equal(
@@ -208,7 +218,7 @@ test('standalone Studio protects the owner, saves a config and keeps the new fee
   const feedUrl = '/' + token;
   const original = await (await call(feedUrl + '/manifest.json')).json();
   for (const id of [
-    'pf-cinema',
+    'pf-movie-cinema',
     'pf-sports-now',
     'pf-sports-replay',
   ])
@@ -352,9 +362,43 @@ test('standalone Studio protects the owner, saves a config and keeps the new fee
   const fromSession=await call('/api/v1/linked-accounts/personal','POST',{initialise:true},{cookie:cookie+'; '+configCookie});
   assert.equal((await fromSession.json()).data.enabled,true);
   assert.equal((await choose(true)).status,200);
+  const configure=(body,origin=base)=>call('/api/v1/linked-accounts/translation','POST',body,{...headers,origin});
+  assert.equal((await configure({action:'read'},'https://other.invalid')).status,403);
+  assert.ok(!(await call('/api/v1/linked-accounts/translation','POST',{action:'read'})).ok);
+  assert.equal((await configure({action:'enable',model:'unknown',key:'x123'})).status,400);
+  const key1=randomBytes(20).toString('hex'),key2=randomBytes(20).toString('hex');
+  const settings=async body=>{
+    const r=await configure(body);
+    assert.equal(r.status,200);
+    assert.match(r.headers.get('cache-control'), /no-store/);
+    const text=await r.text();
+    assert(!text.includes(key1) && !text.includes(key2));
+    return JSON.parse(text).data;
+  };
+  assert.equal((await settings({action:'enable',model:'gpt-4.1-nano',key:key1})).enabled,true);
+  assert.equal((await settings({action:'enable',model:'gemini-3.6-flash',key:key2})).model,'gemini-3.6-flash');
+  const switched=await settings({action:'enable',model:'gpt-4.1-nano'});
+  assert.equal(switched.model,'gpt-4.1-nano');
+  assert.deepEqual(switched.options.filter(o=>o.saved).map(o=>o.model).sort(),['gemini-3.6-flash','gpt-4.1-nano']);
+  const vault=new DatabaseSync(join(dir,'fresh.db'),{readOnly:true});
+  const stored=vault.prepare("SELECT ciphertext FROM HubConnection WHERE kind LIKE 'translation-keys:%'").all();
+  vault.close();
+  assert.equal(stored.length,1);
+  assert(!stored[0].ciphertext.includes(key1) && !stored[0].ciphertext.includes(key2));
   const builtIn=await (await call(root+'/manifest.json')).json();
   assert.equal(builtIn.catalogs.filter(c=>c.id==='pf-sports-now').length,1);
   assert(!JSON.stringify(builtIn).includes(ownerToken));
+  const movieShelf=builtIn.catalogs[0];
+  assert.equal(movieShelf.type,'movie');
+  assert.equal(movieShelf.id,'pf-movie-recommended');
+  assert.ok(!movieShelf.extra?.some(e=>e.isRequired));
+  assert.match(movieShelf.name,/^Phim lẻ/);
+  for (const path of ['/batch/now/catalog/movie/pf-movie-recommended.json','/catalog/movie/pf-recommended.json']) {
+    const result=await call(root+path);
+    assert.equal(result.status,200);
+    const home=await result.json();
+    assert.ok(home.metas?.length>0 && home.metas.every(f=>f.type==='movie'), path);
+  }
   assert.ok((await (await call(root+'/catalog/movie/pf-saved.json')).json()).metas.some(m=>m.id===films[0].id));
   const live=(await (await call(root+'/catalog/tv/pf-sports-now.json')).json()).metas;
   assert.equal(live[0].name,'Match');
@@ -381,15 +425,15 @@ test('standalone Studio protects the owner, saves a config and keeps the new fee
   const fixture = await call('/api/v1/user','POST',{
     config:{formatter, sortCriteria:{global:[{key:'resolution',direction:'desc'}]},
       preferredResolutions:['2160p','1080p','720p'], services:[], hideErrors:true,
-      presets:['fast','slow','subs'].map(name=>({type:'custom',instanceId:name,enabled:true,
-        options:{name,manifestUrl:mockUrl+'/'+name+'/manifest.json',timeout:5000}}))},
+      presets:['fast','slow','subs','late'].map(name=>({type:'custom',instanceId:name,enabled:true,
+        options:{name:name==='subs'?'SubSource':name,manifestUrl:mockUrl+'/'+name+'/manifest.json',timeout:5000}}))},
     password:'Test-2!'+password,
   });
   const fixtureBody = await fixture.json();
   assert.ok(fixture.ok, JSON.stringify(fixtureBody.error));
   const f = fixtureBody.data;
   const access = '/stremio/'+f.uuid+'/'+f.encryptedPassword;
-  const groups = ['uhd','uhd2','fhd','fhd2','hd','more'];
+  const groups = ['now','uhd2','fhd','fhd2','hd','more'];
   const manifests=await Promise.all(groups.map(async b=>(await call(access+'/batch/'+b+'/manifest.json')).json()));
   assert.equal(new Set(manifests.map(m=>m.id)).size,6,JSON.stringify(manifests));
   assert.ok(manifests.slice(1).every(m=>m.resources.length===1 && m.resources[0].name==='stream'),JSON.stringify(manifests));
@@ -398,6 +442,14 @@ test('standalone Studio protects the owner, saves a config and keeps the new fee
   const subs=await (await call(access+'/batch/uhd/subtitles/movie/test-1.json')).json();
   assert.deepEqual(subs.subtitles.map(s=>s.lang),['vie','eng'],JSON.stringify({counts,subs}));
   assert.equal(counts.subs,2);
+  assert.ok(subs.subtitles.every(t=>t.provider==='SubSource' && t.id.startsWith('subsource-')),JSON.stringify(subs));
+  const parts=['subdl','subsource','opensubs','ai'];
+  const splitManifests=await Promise.all(parts.map(async b=>(await call(access+'/batch/'+b+'/manifest.json')).json()));
+  assert.deepEqual(splitManifests.map(m=>m.name),['SubDL','SubSource','OpenSubtitles','AI · Tiếng Việt']);
+  assert.ok(splitManifests.every(m=>!m.catalogs.length && m.resources.length===1 && m.resources[0].name==='subtitles'));
+  const labeled=await Promise.all(['now',...parts].map(async b=>(await (await call(access+'/batch/'+b+'/subtitles/movie/test-2.json')).json()).subtitles));
+  assert.deepEqual(labeled.map(s=>s.length),[0,0,2,0,0]);
+  assert.equal(counts.subs,3,'Share provider discovery across subtitle labels');
   await wait(2300); // expire the manifest and its stale replay window
   holdManifest = true;
   const lookupStart=performance.now();
@@ -406,7 +458,7 @@ test('standalone Studio protects the owner, saves a config and keeps the new fee
     assert.equal(result.status,200);
     return (await result.json()).streams;
   });
-  const first=await pages[2];
+  const first=await pages[0];
   assert.equal(first[0]?.url,'https://example.org/1080p.mkv',JSON.stringify({counts,first}));
   t.diagnostic('First FHD from a cold cache with slow manifest after '+Math.round(performance.now()-lookupStart)+' ms');
   assert.equal(delayedManifests,1);
@@ -417,7 +469,7 @@ test('standalone Studio protects the owner, saves a config and keeps the new fee
   holdManifest = false;
   gate.resolve();
   const all=(await Promise.all(pages)).flat();
-  assert.deepEqual(all.map(item=>item.url),['https://example.org/2160p.mkv','https://example.org/1080p.mkv','https://example.org/720p.mkv']);
+  assert.deepEqual(all.map(item=>item.url),['https://example.org/1080p.mkv','https://example.org/720p.mkv','https://example.org/2160p.mkv']);
   assert.equal(counts.fast,1);
   assert.equal(counts.slow,1);
   assert.equal((await call(access+'/batch/unknown/manifest.json')).status,404);
@@ -425,6 +477,46 @@ test('standalone Studio protects the owner, saves a config and keeps the new fee
   await Promise.all([episode(1),episode(2),episode(1)]);
   assert.equal(counts.fast,3);
   assert.equal(counts.slow,3);
+  gate=Promise.withResolvers();
+  let expired=false;
+  const release=setTimeout(()=>{expired=true;gate.resolve();},4000);
+  const preview=await call(access+'/stream/movie/test-live.json','GET',null,{accept:'application/x-ndjson'});
+  assert.match(preview.headers.get('content-type')||'',/application\/x-ndjson/);
+  const events=[];
+  let buf='';
+  for await (const chunk of preview.body.pipeThrough(new TextDecoderStream())) {
+    buf+=chunk;
+    const lines=buf.split('\n');
+    buf=lines.pop();
+    for(const line of lines){
+      const event=JSON.parse(line);
+      if(!events.length) {
+        assert.ok(!expired,'FHD must be visible while 4K is stalled');
+        assert.deepEqual(event.streams.map(s=>s.resolution),['1080p','720p']);
+        gate.resolve();
+        clearTimeout(release);
+      }
+      events.push(event);
+    }
+  }
+  assert.equal(events.length,3);
+  assert.deepEqual(events[1].streams.map(s=>s.resolution),['2160p','1080p','720p']);
+  assert.equal(events.at(-1).done,true);
+  t.diagnostic('Studio first result '+events[0].ms+' ms, then ranked '+events[1].streams.map(s=>s.resolution).join(', '));
+  const activateFixture=await call('/api/v1/linked-accounts/personal','POST',{enabled:true,translate:true},{
+    authorization:'Basic '+Buffer.from(f.uuid+':Test-2!'+password).toString('base64'),
+  });
+  assert.equal((await activateFixture.json()).data.translate,true);
+  assert.equal((await configure({action:'read'})).status,403);
+  const split=await Promise.all(['now',...parts].map(async b=>
+    (await (await call(access+'/batch/'+b+'/subtitles/movie/delayed.json')).json()).subtitles));
+  assert.deepEqual(split.map(group=>group.map(track=>track.source)),[['other'],['subdl'],['subsource'],['opensubs'],['ai']]);
+  assert.match(split[4][0].url,/\/stremio\/ai-sub\/[a-f0-9]{48}\.srt$/);
+  const checkPath=new URL(split[4][0].url).pathname;
+  assert.equal((await call(checkPath,'HEAD')).status,200);
+  assert.equal((await choose(true)).status,200);
+  assert.equal((await call(checkPath,'HEAD')).status,404);
+  assert.equal((await settings({action:'enable',model:'gpt-4.1-nano'})).enabled,true);
   token = ownerToken;
   assert.equal((await linked(base + root + '/manifest.json')).status, 400);
   assert.ok(!JSON.stringify(await hub()).includes(encryptedPassword));
@@ -443,6 +535,12 @@ test('standalone Studio protects the owner, saves a config and keeps the new fee
   assert.ok((await profile()).saved.includes(films[0].id));
   assert.ok(!(await hub()).connections.includes('studio'));
   assert.equal((await (await choose()).json()).data.enabled,true);
+  const persistedAI=await settings({action:'read'});
+  assert.equal(persistedAI.enabled,true);
+  assert.equal(persistedAI.model,'gpt-4.1-nano');
+  assert.equal(persistedAI.options.filter(o=>o.saved).length,2);
+  assert.equal((await settings({action:'remove',model:'gemini-3.6-flash'})).enabled,true);
+  assert.equal((await settings({action:'remove',model:'gpt-4.1-nano'})).enabled,false);
   assert.equal((await choose(false)).status,200);
   await stop();
   await start();

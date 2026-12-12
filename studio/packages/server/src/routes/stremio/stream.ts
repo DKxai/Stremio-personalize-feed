@@ -9,7 +9,8 @@ import {
 import { trackResource } from '../../middlewares/analytics.js';
 
 import { stremioStreamRateLimiter } from '../../middlewares/ratelimit.js';
-import { progressivePage } from './progressive.js';
+import { subBatches } from '@aiostreams/core';
+import { collect, progressivePage } from './progressive.js';
 
 const router: Router = Router();
 
@@ -53,14 +54,69 @@ router.get(
     try {
       const { type, id } = req.params;
 
-      if (res.locals.batch) {
-        res.set('Cache-Control', 'private, no-store').json(
-          await progressivePage(req.userData, type, id, provideStreamData, res.locals.batch, () => stremioStreamRateLimiter.tryConsume(req))
-        );
+      if (!res.locals.batch && req.get('accept') === 'application/x-ndjson') {
+        res.set({
+          'Content-Type': 'application/x-ndjson; charset=utf-8',
+          'Cache-Control': 'private, no-store, no-transform',
+          'X-Accel-Buffering': 'no',
+        });
+        res.flushHeaders();
+        const started = performance.now();
+        const write = (event: object) => {
+          if (!res.destroyed && !res.writableEnded)
+            res.write(
+              JSON.stringify({
+                ...event,
+                ms: Math.round(performance.now() - started),
+              }) + '\n'
+            );
+        };
+        const timer = setTimeout(() => {
+          write({ timeout: true });
+          res.end();
+        }, 30000);
+        try {
+          await collect(
+            req.userData,
+            type,
+            id,
+            false,
+            () => {},
+            (streams) => write({ streams })
+          );
+          write({ done: true });
+        } catch {
+          write({ failed: true });
+        } finally {
+          clearTimeout(timer);
+          if (!res.writableEnded) res.end();
+        }
         return;
       }
 
-      const aiostreams = await new AIOStreams(req.userData).initialise('stream');
+      if (res.locals.batch) {
+        if (Object.hasOwn(subBatches, res.locals.batch)) {
+          res.status(404).end();
+          return;
+        }
+        res
+          .set('Cache-Control', 'private, no-store')
+          .json(
+            await progressivePage(
+              req.userData,
+              type,
+              id,
+              provideStreamData,
+              res.locals.batch === 'uhd' ? 'now' : res.locals.batch,
+              () => stremioStreamRateLimiter.tryConsume(req)
+            )
+          );
+        return;
+      }
+
+      const aiostreams = await new AIOStreams(req.userData).initialise(
+        'stream'
+      );
 
       const disableAutoplay = await aiostreams.shouldStopAutoPlay(type, id);
 

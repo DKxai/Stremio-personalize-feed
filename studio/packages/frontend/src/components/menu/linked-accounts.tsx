@@ -170,8 +170,8 @@ export function LinkedAccountsSection({
               <Button intent="gray-outline" disabled={busyId!==null} onClick={async () => {
                 const enable = !a.config.progressive;
                 const question = enable
-                  ? 'Cập nhật Studio và thêm 5 add-on nguồn vào ' + a.label + '? Mở All để xem từng nhóm ngay khi có kết quả. Chỉ mục đầu tiên chứa catalog và phụ đề.'
-                  : 'Gộp lại nguồn trên ' + a.label + ' và gỡ 5 add-on phụ của cấu hình này?';
+                  ? 'Cập nhật Studio và cài 6 mục nguồn và tối đa 4 mục phụ đề cho ' + a.label + '? Mở All để xem từng nhóm ngay khi có kết quả. Chỉ mục đầu chứa catalog. Tải song song sẽ bỏ qua nhóm điều kiện và tải trước.'
+                  : 'Gộp lại nguồn trên ' + a.label + ' và gỡ các mục phụ của cấu hình này?';
                 if (!window.confirm(question)) return;
                 setBusyId(a.id);
                 try {

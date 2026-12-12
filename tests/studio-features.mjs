@@ -32,7 +32,13 @@ test('Stremio preserves unrelated add-ons and only undoes companions on explicit
     flags: { protected: true },
   };
   const rows = [{ transportUrl: url, manifest }, other];
+  const streamsOnly = [{url,manifest:{...manifest,resources:['stream','catalog']}}];
+  const v4=planStremioCollection(rows,streamsOnly,true).next;
+  assert.equal(v4.length,7);
+  v4[0].transportUrl=v4[0].transportUrl.replace('/batch/now/','/batch/uhd/');
   const installed = planStremioCollection(rows, targets, true).next;
+  assert.deepEqual(planStremioCollection(v4,targets,true).next,installed);
+  assert.match(installed[0].transportUrl,/\/batch\/now\//);
   assert.deepEqual(
     installed.map((r) => r.manifest.id),
     [
@@ -42,6 +48,10 @@ test('Stremio preserves unrelated add-ons and only undoes companions on explicit
       'own.batch.fhd2',
       'own.batch.hd',
       'own.batch.more',
+      'own.batch.subdl',
+      'own.batch.subsource',
+      'own.batch.opensubs',
+      'own.batch.ai',
       'other',
     ]
   );
@@ -49,7 +59,7 @@ test('Stremio preserves unrelated add-ons and only undoes companions on explicit
     planStremioCollection(installed, targets, true).next,
     installed
   );
-  assert.equal(planStremioCollection(installed, targets).next.length, 7);
+  assert.equal(planStremioCollection(installed, targets).next.length, 11);
   assert.deepEqual(
     planStremioCollection(installed, targets, false, true).next,
     rows
@@ -86,7 +96,7 @@ test('AI is lazy, coalesces requests, preserves timestamps and fails closed on m
     bad = false;
   t.mock.method(globalThis, 'fetch', async (url, opts) => {
     calls++;
-    assert.equal(opts.redirect, 'error');
+    assert.equal(opts.redirect, url.startsWith('https://subs.example/') ? 'manual' : 'error');
     if (url.startsWith('https://subs.example/'))
       return new Response(
         '1\n00:00:01,020 --> 00:00:03,040\nHello!' + (bad ? '?' : '') + '\n'

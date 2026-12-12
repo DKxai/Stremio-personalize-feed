@@ -1,3 +1,5 @@
+import { LiveSources } from './live-sources';
+import { useUserData } from '@/context/userData';
 import { PersonalCatalogs } from '@/components/menu/personal-catalogs';
 import { SportsEditor, sportNames } from './sports-editor';
 import React, { useEffect, useState, useRef } from 'react';
@@ -144,6 +146,14 @@ export function PersonalFeed({
   view: string;
   back: () => void;
 }) {
+  const { uuid, encryptedPassword } = useUserData();
+  const [watch, setWatch] = useState<Film>();
+  const liveRoot =
+    uuid && encryptedPassword
+      ? /^[0-9a-f-]{36}$/i.test(uuid)
+        ? '/stremio/' + uuid + '/' + encryptedPassword
+        : '/stremio/u/' + encodeURIComponent(uuid)
+      : '';
   const [token, setToken] = useState('');
   const [profile, setProfile] = useState<Profile>();
   const [library, setLibrary] = useState<Library>();
@@ -367,6 +377,14 @@ export function PersonalFeed({
         : 'Performance';
   return (
     <main className="mx-auto max-w-6xl space-y-5 px-4 pb-16 sm:px-8">
+      {watch && token && (
+        <LiveSources
+          item={watch}
+          token={token}
+          root={liveRoot}
+          close={() => setWatch(undefined)}
+        />
+      )}
       <header className="sticky top-0 z-20 flex items-center gap-3 border-b border-[--border] bg-gray-950/95 py-4">
         <button aria-label="Back" onClick={back}>
           <BiChevronLeft size={30} />
@@ -547,6 +565,13 @@ export function PersonalFeed({
                     {item.description}
                   </p>
                 </a>
+                <button
+                  type="button"
+                  className="mt-3 w-full rounded-xl border border-violet-400/30 bg-violet-400/10 py-2 text-sm font-semibold text-violet-200 hover:bg-violet-500/25"
+                  onClick={() => setWatch(item)}
+                >
+                  Nguồn ngay
+                </button>
                 {profile && (
                   <div className="flex justify-between py-2">
                     <button

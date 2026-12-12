@@ -1,5 +1,5 @@
 import { planFeedRefresh, type StremioAddon } from '../feed.js';
-import { batchUrl, batchIds, batchManifest } from '../progressive.js';
+import { batchUrl, batchIds, subBatchIds, batchManifest, installIds } from '../progressive.js';
 import type { Manifest } from '../../db/schemas.js';
 import { isDeepStrictEqual } from 'node:util';
 import { APIError, ErrorCode } from '../../utils/constants.js';
@@ -258,7 +258,7 @@ export const stremioPlatform: LinkedAccountPlatform = {
       account.config.progressive,
       account.removeProgressive
     );
-    if (outcomes.every((outcome) => outcome.status === 'unchanged')) {
+    if (!removed && outcomes.every((outcome) => outcome.status === 'unchanged')) {
       return { outcomes };
     }
 
@@ -324,7 +324,7 @@ export function planStremioCollection(
         400,
         'Lưu một cấu hình có nguồn xem trước khi bật.'
       );
-    manifests = batchIds.map((b) => ({
+    manifests = installIds(base).map((b) => ({
       url: batchUrl(url, b),
       manifest: batchManifest(base, b),
     }));
@@ -376,7 +376,7 @@ export function planStremioCollection(
   // as well as the add-on id. Leave other installations and protected rows alone.
   if (removeProgressive && !progressive)
     for (const { url, manifest } of manifests) {
-      for (const batch of batchIds.slice(1)) {
+      for (const batch of [...batchIds.slice(1), ...subBatchIds]) {
         const expected = batchUrl(url, batch);
         merged.forEach((row, i) => {
           if (
@@ -392,7 +392,7 @@ export function planStremioCollection(
     }
   const next = merged.filter((_, index) => !dropped.has(index));
   if (progressive) {
-    // Keep the original add-on's position, moving only these five companions.
+    // Keep the original add-on's position, moving only these companions.
     const start = next.findIndex((row) => addonUrlOf(row) === manifests[0].url);
     if (
       start < 0 ||

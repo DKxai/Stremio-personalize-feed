@@ -14,13 +14,6 @@ type Page = ReturnType<typeof Promise.withResolvers<AIOStreamResponse>>;
 type Job = { pages: Map<Batch, Page>; expires: number };
 const jobs = new Map<string, Job>();
 
-function tier(s: ParsedStream): Batch[] {
-  const height = parseInt(s.parsedFile?.resolution ?? '', 10);
-  if (height >= 2160) return ['uhd', 'uhd2'];
-  if (height >= 1080) return ['fhd', 'fhd2'];
-  return ['hd'];
-}
-
 function identity(s: ParsedStream) {
   const hash = s.torrent?.infoHash;
   if (hash)
@@ -38,7 +31,7 @@ function identity(s: ParsedStream) {
   ]);
 }
 
-// Only completed, immutable Stremio responses live in the short replay cache.
+// Share the same in-flight job and replay the completed pages briefly.
 // A client may start the six HTTP requests in any order, including after a hit.
 export function progressivePage(
   user: UserData,
@@ -100,15 +93,24 @@ export function progressivePage(
   return pages.get(batch)!.promise;
 }
 
-async function collect(
+export type LiveRow = {
+  title: string;
+  detail: string;
+  resolution?: string;
+  url?: string;
+};
+export async function collect(
   user: UserData,
   type: string,
   id: string,
   provideStreamData: boolean,
-  publish: (b: Batch, result: AIOStreamResponse) => void
+  publish: (b: Batch, result: AIOStreamResponse) => void,
+  preview?: (rows: LiveRow[]) => void
 ) {
   const base = new AIOStreams(user);
-  const autoplay = base.shouldStopAutoPlay(type, id).catch(() => true);
+  const autoplay = preview
+    ? true
+    : base.shouldStopAutoPlay(type, id).catch(() => true);
   const transformer = new StremioTransformer(user);
   const providers = await base.streamProviders(type, id);
   const used = new Set<Batch>();
@@ -118,6 +120,7 @@ async function collect(
   const errors: AIOStreamsError[] = [];
   const stats: { title: string; description: string; forced?: boolean }[] = [];
   let last: AIOStreams | undefined;
+  let published = false;
 
   async function emit(
     engine: AIOStreams,
@@ -160,33 +163,79 @@ async function collect(
               candidates.set(key, s);
               return true;
             });
-            const eligible = await base.limitStreams([...sent, ...ready]);
-            const cap = user.resultLimits?.global || Infinity;
-            let slots = cap - sent.length;
-            const groups = new Map<Batch, ParsedStream[]>();
-            for (const stream of eligible.slice(sent.length)) {
-              if (['info', 'error', 'statistic'].includes(stream.type))
-                continue;
-              const slot = tier(stream).find((b) => !used.has(b));
-              if (!slot) continue;
-              const list = groups.get(slot) ?? [];
-              // Leave space for a higher-quality release from a later provider.
-              if (providers.length > 1 && list.length >= 2) continue;
-              // A fast lower tier must not consume the final slot before 4K.
-              if (
-                providers.length > 1 &&
-                slots <= 1 &&
-                !slot.startsWith('uhd') &&
-                !used.has('uhd')
-              )
-                continue;
-              slots--;
-              list.push(stream);
-              groups.set(slot, list);
+            if (!ready.length) return;
+            if (preview) {
+              // The Studio client can replace the list as better releases arrive.
+              const ranked = await engine.rankStreams([...candidates.values()]);
+              const best = (await base.limitStreams(ranked))
+                .filter((s) => !['info', 'statistic', 'error'].includes(s.type))
+                .slice(0, 80);
+              if (best.length) {
+                const result = await transformer.transformStreams(
+                  {
+                    success: true,
+                    data: { streams: best, statistics: [] },
+                    errors: [],
+                  },
+                  engine.getStreamContext()!.toFormatterContext(best),
+                  { provideStreamData: false, disableAutoplay: true }
+                );
+                if (!result.streams.length) return;
+                preview(
+                  result.streams.map((stream, i) => ({
+                    title: stream.name || 'Nguồn phát',
+                    detail:
+                      stream.description ||
+                      stream.behaviorHints?.filename ||
+                      '',
+                    resolution: best[i]?.parsedFile?.resolution,
+                    url:
+                      stream.url?.startsWith('https://') &&
+                      !stream.behaviorHints?.proxyHeaders
+                        ? stream.url
+                        : undefined,
+                  }))
+                );
+                published = true;
+              }
+              return;
             }
-            await Promise.all(
-              [...groups].map(([slot, list]) => emit(engine, slot, list))
-            );
+            // Stremio responses cannot be rewritten. Always release the first
+            // playable provider on the primary URL, even if it only has HD.
+            const eligible = (await base.limitStreams([...sent, ...ready]))
+              .slice(sent.length)
+              .filter((s) => !['info', 'error', 'statistic'].includes(s.type));
+            if (!eligible.length) return;
+            const high = (s: ParsedStream) =>
+              parseInt(s.parsedFile?.resolution ?? '', 10) >= 2160;
+            const slot: Batch | undefined = !used.has('now')
+              ? 'now'
+              : !used.has('uhd2') && eligible.some(high)
+                ? 'uhd2'
+                : (['fhd', 'fhd2', 'hd'] as Batch[]).find((b) => !used.has(b));
+            if (!slot) return;
+            const cap = user.resultLimits?.global || Infinity;
+            const reserve =
+              providers.length > 1 &&
+              !sent.some(high) &&
+              !eligible.some(high) &&
+              cap > 1
+                ? 1
+                : 0;
+            const count = Math.max(0, cap - sent.length - reserve);
+            const page = (
+              slot === 'uhd2' ? eligible.filter(high) : eligible
+            ).slice(0, count);
+            if (page.length) await emit(engine, slot, page);
+            if (slot === 'uhd2') {
+              const next = (['fhd', 'fhd2', 'hd'] as Batch[]).find(
+                (b) => !used.has(b)
+              );
+              const others = eligible
+                .filter((s) => !high(s))
+                .slice(0, count - page.length);
+              if (next && others.length) await emit(engine, next, others);
+            }
           })
           .catch(() => {
             errors.push({ description: 'Không định dạng được nguồn.' });
@@ -198,6 +247,11 @@ async function collect(
   );
   await queue;
   if (!last) throw Error('No provider completed');
+  if (preview) {
+    if (errors.length && !published)
+      throw Error('No provider returned sources');
+    return;
+  }
   const ranked = await last.rankStreams(
     [...candidates.values()].filter((s) => !keys.has(identity(s)))
   );

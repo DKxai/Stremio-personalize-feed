@@ -1146,7 +1146,8 @@ export async function getSubtitles(
   type: string,
   id: string,
   extras?: string,
-  discover?: (addon: Addon) => Promise<boolean>
+  discover?: (addon: Addon) => Promise<boolean>,
+  complete = false
 ): Promise<AIOStreamsResponse<Subtitle[]>> {
   logger.debug({ type, id, extras }, 'handling subtitle request');
 
@@ -1169,10 +1170,27 @@ export async function getSubtitles(
       if (closed) return;
       const rows = await new Wrapper(addon).getSubtitles(type, id, parsedExtras.toString());
       if (closed) return;
-      lists[i] = rows;
+      // Derive the label here, before flattening. Never trust a track's
+      // self-declared provider, or use credential-bearing manifest URLs as IDs.
+      const host = new URL(addon.manifestUrl).hostname;
+      const preset = addon.preset.type;
+      const custom = preset === 'custom';
+      const nameHint = custom ? addon.name?.trim() || '' : '';
+      lists[i] = rows.map((r,n) => {
+        const trackHost = custom && URL.canParse(r.url) ? new URL(r.url).hostname : '';
+        const match = (domains:string[]) => custom && (domains.includes(host) || domains.includes(trackHost));
+        const provider = preset === 'subdl' || match(['subdl.strem.top','dl.subdl.com']) ? 'SubDL'
+          : preset === 'subsource' || match(['subsource.strem.top','api.subsource.net']) ? 'SubSource'
+          : preset.startsWith('opensubtitles') || match(['opensubtitles-v3.strem.io','opensubtitles.stremio.homes','dl.opensubtitles.org']) ? 'OpenSubtitles'
+          : /^subdl\b/i.test(nameHint) ? 'SubDL' : /^subsource\b/i.test(nameHint) ? 'SubSource'
+          : /^opensubtitles\b/i.test(nameHint) ? 'OpenSubtitles' : 'Khác';
+        const source = provider === 'OpenSubtitles' ? 'opensubs' : provider === 'Khác' ? 'other' : provider.toLowerCase();
+        const name = provider+' · '+(typeof r.name==='string' && r.name.trim() ? r.name.slice(0,120) : r.lang+' #'+(n+1));
+        return {...r, id:source+'-'+getSimpleTextHash(r.url).slice(0,16), name, label:name, provider,source};
+      });
       // A preferred track is usable now. Give other providers a short chance
       // to add a better release without waiting for their full timeout.
-      if (!grace && rows.some(s => subtitlePriority(s.lang, ctx.userData) === 0)) {
+      if (!complete && !grace && rows.some(s => subtitlePriority(s.lang, ctx.userData) === 0)) {
         grace = setTimeout(done.resolve, 180);
       }
     } catch {
@@ -1189,8 +1207,9 @@ export async function getSubtitles(
   const ids = new Set<string>();
   const allSubtitles: Subtitle[] = [];
   for (const rows of lists) for (const track of rows) {
-    if (seen.has(track.url)) continue;
-    seen.add(track.url);
+    const unique=JSON.stringify([complete ? track.source : '',track.url,subtitleLanguage(track.lang)]);
+    if (seen.has(unique)) continue;
+    seen.add(unique);
     const id = ids.has(track.id) ? track.id + '-' + getSimpleTextHash(track.url).slice(0,10) : track.id;
     ids.add(id);
     allSubtitles.push({ ...track, id });

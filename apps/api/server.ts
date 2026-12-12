@@ -119,6 +119,24 @@ export async function buildServer(db: PrismaClient, config: Config, providedMeta
   const configuredManifest = (profile: Profile) => {
     const manifest = createManifest(true, profile);
     if (!ownsHub(profile)) return manifest;
+    // Keep the first movie shelves distinct from their series counterparts,
+    // including on clients indexing a shelf by id or by display name alone.
+    if (config.studio) {
+      const rows = manifest.catalogs as Array<{type:string;id:string;name:string;extra?: Array<{isRequired?:boolean}>}>;
+      const onHome = (row: typeof rows[number]) => !row.extra?.some(e => e.isRequired);
+      const featured = ['pf-recommended','pf-recent','pf-trending','pf-cinema'];
+      const priority = (row: typeof rows[number]) => {
+        if (!onHome(row)) return 20;
+        const pos = featured.indexOf(row.id);
+        return pos < 0 ? 10 : pos * 2 + Number(row.type !== 'movie');
+      };
+      rows.sort((a,b) => priority(a) - priority(b));
+      for (const row of rows) {
+        if (row.type !== 'movie' || !onHome(row)) continue;
+        row.id = 'pf-movie-' + row.id.slice(3);
+        row.name = 'Phim lẻ · ' + row.name;
+      }
+    }
     const resources = manifest.resources;
     const catalogs = manifest.catalogs as unknown as Array<Record<string, unknown>>;
     if (streams.enabled || config.studio) resources.push({ name: 'stream', types: ['movie', 'series'], idPrefixes: ['tt'] });
@@ -185,7 +203,7 @@ export async function buildServer(db: PrismaClient, config: Config, providedMeta
 
   app.get('/health', async () => {
     await db.$queryRaw`SELECT 1`;
-    return { status: 'ok', version: '0.7.0', studio:Boolean(config.studio), build: config.studio ? 'studio-fast-v4' : 'personal-hub-sports-v2', sportsEditor:Boolean(config.editSports), metadata: library.mode, feedReady: library.mode === 'tmdb', storage: config.storageMode };
+    return { status: 'ok', version: '0.7.0', studio:Boolean(config.studio), build: config.studio ? 'studio-live-v5' : 'personal-hub-sports-v2', sportsEditor:Boolean(config.editSports), metadata: library.mode, feedReady: library.mode === 'tmdb', storage: config.storageMode };
   });
   app.get('/', async (_request, reply) => reply.redirect('/configure'));
   app.get('/configure', async (_request, reply) => reply.type('text/html').send(configureHtml));
@@ -217,7 +235,7 @@ export async function buildServer(db: PrismaClient, config: Config, providedMeta
     const profile=await authenticate(request.headers.authorization);
     if(config.hubProfileId && !ownsHub(profile)) throw httpError(403,'Owner only');
     const memory=process.memoryUsage();const cpu=process.cpuUsage();
-    return {build:config.studio?'studio-fast-v4':'personal-hub-sports-v2',uptimeSeconds:Math.round(process.uptime()),memory:{rssMb:Math.round(memory.rss/1048576),heapMb:Math.round(memory.heapUsed/1048576)},cpuSeconds:Math.round((cpu.user+cpu.system)/1e6),tmdb:tmdb?.stats(),stream:streams.stats(),warmer:warmer.stats(),...metrics.snapshot()};
+    return {build:config.studio?'studio-live-v5':'personal-hub-sports-v2',uptimeSeconds:Math.round(process.uptime()),memory:{rssMb:Math.round(memory.rss/1048576),heapMb:Math.round(memory.heapUsed/1048576)},cpuSeconds:Math.round((cpu.user+cpu.system)/1e6),tmdb:tmdb?.stats(),stream:streams.stats(),warmer:warmer.stats(),...metrics.snapshot()};
   });
   app.put<{Body:{revision:number;rules:unknown}}>('/api/hub/rules', async request=>{
     const profile = await authenticate(request.headers.authorization);
@@ -325,6 +343,9 @@ export async function buildServer(db: PrismaClient, config: Config, providedMeta
     if (ownsHub(profile) && params.type === 'tv' && ['pf-f1','pf-football','pf-live'].includes(params.id) && (channels.length || config.studio)) {
       const query = parseCatalogQuery(params.extra);
       return { metas: channels.filter(channel => 'pf-' + channel.group === params.id).slice(query.skip, query.skip + 30).map(({id,name,poster}) => ({ id,name,poster,type:'tv' })), cacheMaxAge: 0 };
+    }
+    if (config.studio && ownsHub(profile) && params.type === 'movie' && params.id.startsWith('pf-movie-')) {
+      params = {...params, id: 'pf-' + params.id.slice('pf-movie-'.length)};
     }
     if ((params.type !== 'movie' && params.type !== 'series') || !params.id.startsWith('pf-') || (params.id !== 'pf-search' && !isCatalogId(params.id.slice(3)))) throw httpError(404, 'Catalog not found');
     const query = parseCatalogQuery(params.extra);

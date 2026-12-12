@@ -1,3 +1,4 @@
+import { TranslationPanel } from './translation-panel';
 import React from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Button } from '@aiostreams/ui/button';
@@ -39,6 +40,7 @@ export function PersonalCatalogs({
   const [message, notify] = React.useState('');
   const [error, fail] = React.useState('');
   const [current, show] = React.useState<State>();
+  const [movieRows, countMovies] = React.useState(0);
   const [checked, mark] = React.useState('');
   const generation = React.useRef(0);
   const direct =
@@ -72,6 +74,18 @@ export function PersonalCatalogs({
           if (!url) throw Error('Chưa có đường dẫn cài đặt.');
           const manifest = await fetchManifest(url);
           if (run !== generation.current) return;
+          countMovies(
+            manifest.catalogs?.filter(
+              (row: {
+                type: string;
+                id: string;
+                extra?: { isRequired?: boolean }[];
+              }) =>
+                row.type === 'movie' &&
+                row.id.startsWith('pf-movie-') &&
+                !row.extra?.some((e) => e.isRequired)
+            ).length ?? 0
+          );
           if (
             !Array.isArray(manifest.catalogs) ||
             !data.catalogs.length ||
@@ -181,18 +195,21 @@ export function PersonalCatalogs({
             {error}
           </p>
         )}
+        {current?.enabled && (
+          <TranslationPanel key={uuid} credentials={{ uuid, password }} />
+        )}
         {current &&
           ready &&
           (current.enabled ? (
             <>
               <p role="status" className="font-medium text-emerald-300">
                 Đã xác minh {current.catalogs.length} catalog trong manifest
-                Studio
+                Studio · {movieRows} hàng phim lẻ trên Home
               </p>
               <p>
-                Dành cho bạn, Live Sport và Replay dùng chung một add-on Studio.
-                Nếu đã cài trước đây, hãy đồng bộ tài khoản hoặc cài lại Studio
-                một lần.
+                Chọn bộ nhanh V5 để tách tên phụ đề và nhận nguồn theo đợt. Mở
+                lại Stremio và chọn All. Nếu ứng dụng vẫn đợi, vào Dành cho bạn
+                → Nguồn ngay để xem từng đợt trên web.
               </p>
               <details>
                 <summary className="cursor-pointer">
@@ -207,15 +224,18 @@ export function PersonalCatalogs({
                 </ul>
               </details>
               <div className="flex flex-wrap gap-2">
-                {linked.map((a) => (
-                  <Button
-                    key={a.id}
-                    disabled={busy}
-                    onClick={() => sync(a.id, a.label)}
-                  >
-                    Đồng bộ Stremio · {a.label}
-                  </Button>
-                ))}
+                {linked
+                  .filter((a) => !a.config.progressive)
+                  .map((a) => (
+                    <Button
+                      key={a.id}
+                      intent="gray-outline"
+                      disabled={busy}
+                      onClick={() => sync(a.id, a.label)}
+                    >
+                      Đồng bộ bản gộp · {a.label}
+                    </Button>
+                  ))}
                 {!manifestUrl && (
                   <Button onClick={() => navigate('stremio')}>
                     Mở cài đặt Stremio
@@ -237,89 +257,57 @@ export function PersonalCatalogs({
                           : 'Đang gộp nguồn'}
                       </strong>
                       <p className="text-gray-400">
-                        Chọn All trong Stremio để xem nhóm có trước và nhận thêm
-                        4K, FHD, HD.
+                        Nhận đợt đầu ngay khi có kết quả. Các mục phụ đề mang
+                        tên SubDL, SubSource, OpenSubtitles và AI.
                       </p>
                     </div>
-                    {!a.config.progressive && (
-                      <Button
-                        disabled={busy}
-                        onClick={async () => {
-                          if (
-                            !window.confirm(
-                              'Cập nhật Studio và thêm 5 mục chỉ tải nguồn trên ' +
-                                a.label +
-                                '? Có thể gộp lại trong Linked accounts.'
-                            )
+                    <Button
+                      disabled={busy}
+                      onClick={async () => {
+                        if (
+                          !window.confirm(
+                            'Đồng bộ bộ cài nhanh V5 (6 mục nguồn và tối đa 4 mục phụ đề) trên ' +
+                              a.label +
+                              '? Chế độ nhanh tải song song, bỏ qua nhóm điều kiện và tải trước. Gộp lại trong Linked accounts.'
                           )
-                            return;
-                          working(true);
-                          fail('');
-                          try {
-                            await setProgressiveStreams(
-                              { uuid, password },
-                              a.id,
-                              true
-                            );
-                            await refetch();
-                            notify('Đã bật. Mở lại Stremio và chọn All.');
-                          } catch {
-                            fail(
-                              'Không bật được tải từng nguồn. Kiểm tra Linked accounts.'
-                            );
-                          } finally {
-                            working(false);
-                          }
-                        }}
-                      >
-                        Bật tải từng nguồn
-                      </Button>
-                    )}
+                        )
+                          return;
+                        working(true);
+                        fail('');
+                        try {
+                          await setProgressiveStreams(
+                            { uuid, password },
+                            a.id,
+                            true
+                          );
+                          await refetch();
+                          notify('Đã bật. Mở lại Stremio và chọn All.');
+                        } catch {
+                          fail(
+                            'Không bật được tải từng nguồn. Kiểm tra Linked accounts.'
+                          );
+                        } finally {
+                          working(false);
+                        }
+                      }}
+                    >
+                      {a.config.progressive
+                        ? 'Cập nhật bộ nhanh V5'
+                        : 'Bật tải từng nguồn · V5'}
+                    </Button>
                   </div>
                 ))}
               <details>
                 <summary className="cursor-pointer text-gray-300">
-                  Quản lý hồ sơ và phụ đề AI
+                  Quản lý hồ sơ
                 </summary>
-                <p className="my-2">
-                  {current.aiReady && (
-                    <>
-                      Dịch sang tiếng Việt qua {current.aiProvider}. Khi trình
-                      phát mở bản AI, kể cả tự chọn, lời thoại sẽ được gửi đi.
-                      Giữ thời gian của phụ đề gốc.{' '}
-                      {current.aiProvider === 'Gemini' &&
-                        'Dùng dự án Free Tier. Google có thể dùng lời thoại để cải thiện sản phẩm.'}
-                      {current.aiProvider === 'Azure' &&
-                        'Dùng tài nguyên Translator F0.'}
-                      {current.aiProvider === 'OpenAI' &&
-                        'API này có thể phát sinh phí.'}
-                    </>
-                  )}
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  {current.aiReady ? (
-                    <Button
-                      disabled={busy}
-                      intent="gray-outline"
-                      onClick={() => refresh(undefined, !current.translate)}
-                    >
-                      {current.translate ? 'Tắt dịch AI' : 'Bật dịch AI'}
-                    </Button>
-                  ) : (
-                    <p>
-                      Đặt STUDIO_GEMINI_API_KEY (Free Tier) hoặc
-                      STUDIO_AZURE_TRANSLATOR_KEY (F0) trên máy chủ rồi khởi
-                      động lại.
-                    </p>
-                  )}
-                  <Button
-                    disabled={busy}
-                    intent="gray-outline"
-                    onClick={() => refresh(false)}
-                  >
-                    Tắt catalog cá nhân
-                  </Button>
-                </div>
+                <Button
+                  disabled={busy}
+                  intent="gray-outline"
+                  onClick={() => refresh(false)}
+                >
+                  Tắt catalog cá nhân
+                </Button>
               </details>
             </>
           ) : (

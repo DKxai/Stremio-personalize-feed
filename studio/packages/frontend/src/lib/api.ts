@@ -901,3 +901,16 @@ export type {
   CatalogInfo,
   GDriveTokenResponse,
 };
+
+export type Translator = {
+  model:string;
+  enabled:boolean;
+  options: {model:string; provider:string; saved:boolean; environment:boolean; region?:string}[];
+  status?: {at:number; message:string};
+  test?: {ok:boolean;message:string};
+};
+export function translationSettings(credentials:Credentials, body:{
+  action:'read'|'enable'|'disable'|'remove'|'test';model?:string;key?:string;region?:string
+}) {
+  return api<Translator>('POST /linked-accounts/translation',{...authed(credentials),body,cache:'no-store'});
+}

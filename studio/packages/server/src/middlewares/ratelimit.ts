@@ -14,7 +14,7 @@ import {
   APIError,
   Cache,
   REDIS_PREFIX,
-  batchIds,
+  batchIds, subBatchIds,
 } from '@aiostreams/core';
 
 const logger = createLogger('server');
@@ -225,13 +225,18 @@ export const batchStreamRateLimiter = lazyLimiter(() => ({
 }), 'batch-stream');
 export const batchManifestRateLimiter = lazyLimiter(() => ({
   window: appConfig.rateLimits.stremioManifest.window,
-  maxRequests: appConfig.rateLimits.stremioManifest.maxRequests * batchIds.length,
+  maxRequests: appConfig.rateLimits.stremioManifest.maxRequests * (batchIds.length + subBatchIds.length),
 }), 'batch-manifest');
 
 const stremioManifestRateLimiter = lazyLimiter(
   () => appConfig.rateLimits.stremioManifest,
   'stremio-manifest'
 );
+
+export const batchSubtitleRateLimiter = lazyLimiter(() => ({
+  window: appConfig.rateLimits.stremioSubtitle.window,
+  maxRequests: appConfig.rateLimits.stremioSubtitle.maxRequests * (1 + subBatchIds.length),
+}), 'batch-subtitles');
 
 const stremioSubtitleRateLimiter = lazyLimiter(
   () => appConfig.rateLimits.stremioSubtitle,

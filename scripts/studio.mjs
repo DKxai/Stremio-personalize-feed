@@ -109,32 +109,88 @@ export async function standalone(databasePath) {
   studio.locals.hasPersonal = uuid => Boolean(uuid && signature(uuid) === selected);
   const aiWhere = {userId_kind:{userId:owner.id,kind:'embedded-translation'}};
   let translator=(await db.hubConnection.findUnique({where:aiWhere}))?.ciphertext;
-  const provider = studio.locals.translationProvider();
-  // Consent is tied to both the owner and destination. Switching providers
-  // requires an explicit opt-in even if the previous one was enabled.
-  const consent = uuid => signature('ai:' + provider + ':' + uuid);
-  studio.locals.hasTranslation = uuid => Boolean(provider && studio.locals.hasPersonal(uuid) && translator === consent(uuid));
+  const {seal,open}=await import('../dist/apps/api/services/connections.js');
+  const {account,describe}=await import('../studio/packages/server/dist/routes/stremio/models.js');
+  const aiRecord = uuid => ({userId_kind:{userId:owner.id,kind:'translation-keys:'+signature(uuid)}});
+  const aiSecret = binding => createHmac('sha256',Buffer.from(process.env.SECRET_KEY,'hex'))
+    .update('translation-keys/v1/'+owner.id+'/'+binding).digest();
+  let prefs = {};
+  const loadPrefs=async uuid=>{
+    const row=await db.hubConnection.findUnique({where:aiRecord(uuid)});
+    return row ? JSON.parse(open(row.ciphertext,aiSecret(signature(uuid)))) : {};
+  };
+  // Recover just the bound profile's encrypted settings on boot. The record
+  // name contains its HMAC, so no raw Studio UUID needs to be stored.
+  const stored = selected && selected!=='disabled' && await db.hubConnection.findUnique({
+    where:{userId_kind:{userId:owner.id,kind:'translation-keys:'+selected}}
+  });
+  if (stored) {
+    try { prefs=JSON.parse(open(stored.ciphertext,aiSecret(selected))); }
+    catch { prefs={}; translator=undefined; }
+  }
+  const consent = (uuid,active=account(prefs)) => signature('ai:'+active?.provider+':'+active?.model+':'+uuid);
+  studio.locals.translationAccount = uuid => studio.locals.hasPersonal(uuid) ? account(prefs) : undefined;
+  studio.locals.hasTranslation = uuid => {
+    const active=studio.locals.translationAccount(uuid);
+    return Boolean(active && (translator===consent(uuid) ||
+      (!prefs.model && translator===signature('ai:'+active.provider+':'+uuid))));
+  };
+  studio.locals.aiSettings = uuid => {
+    if(!studio.locals.hasPersonal(uuid)) throw Error('Inactive Studio profile');
+    return {...describe(prefs),enabled:studio.locals.hasTranslation(uuid)};
+  };
   const disabled='disabled';
   const storeChoice=(target,ciphertext)=>db.hubConnection.upsert({
     where:target,create:{...target.userId_kind,ciphertext},update:{ciphertext}
   });
   let queue=Promise.resolve();
+  studio.locals.configureAI=(uuid,input)=>{
+    const update=queue.then(async()=>{
+      if (!studio.locals.hasPersonal(uuid)) throw Error('Inactive Studio profile');
+      const {model,key,region,action}=input;
+      const next=structuredClone(prefs);
+      next.keys ??= {};
+      if (action==='remove') delete next.keys[model];
+      else {
+        if(key) next.keys[model]={key,region};
+        else if(next.keys[model] && region!==undefined) next.keys[model].region=region;
+        next.model=model;
+        if(!account(next)) throw Error('Missing translation key');
+      }
+      const affected=action!=='remove' || studio.locals.translationAccount(uuid)?.model===model;
+      const approval=action==='enable' ? consent(uuid,account(next)) : 'disabled';
+      const target=aiRecord(uuid);
+      const ciphertext=seal(JSON.stringify(next),aiSecret(signature(uuid)));
+      const writes=[storeChoice(target,ciphertext)];
+      if(affected) writes.push(storeChoice(aiWhere,approval));
+      await db.$transaction(writes);
+      prefs=next;
+      if(affected) translator=approval;
+      return studio.locals.aiSettings(uuid);
+    });
+    queue=update.catch(()=>{});
+    return update;
+  };
   studio.locals.selectPersonal=(uuid,enabled,translate,initialise=false)=>{
     const update=queue.then(async()=>{
       const ciphertext=signature(uuid);
       if(enabled===true || (initialise && enabled===undefined && !selected)) {
+        const nextPrefs=selected===ciphertext ? prefs : await loadPrefs(uuid);
         await storeChoice(where,ciphertext);
+        prefs=nextPrefs;
         selected=ciphertext;
       } else if(enabled===false && selected===ciphertext) {
         // Persist the opt-out so a restart or reopening Studio cannot undo it.
         await storeChoice(where,disabled);
         selected=disabled;
+        prefs={};
       }
+      const provider=studio.locals.translationAccount(uuid)?.provider;
       if(translate===true && studio.locals.hasPersonal(uuid) && provider) {
         await storeChoice(aiWhere,consent(uuid));
         translator=consent(uuid);
-      } else if ((enabled===false || translate===false) && (translator===consent(uuid) || translator===ciphertext)) {
-        await db.hubConnection.deleteMany({where:{...aiWhere.userId_kind,ciphertext:translator}});
+      } else if ((enabled===false && selected===disabled) || (translate===false && studio.locals.hasPersonal(uuid))) {
+        await db.hubConnection.deleteMany({where:aiWhere.userId_kind});
         translator=undefined;
       }
       return {enabled:studio.locals.hasPersonal(uuid),translate:studio.locals.hasTranslation(uuid),

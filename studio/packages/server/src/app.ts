@@ -76,7 +76,7 @@ import {
   internalMiddleware,
   stremioStreamRateLimiter,
   stremioManifestRateLimiter,
-  batchStreamRateLimiter, batchManifestRateLimiter,
+  batchStreamRateLimiter, batchManifestRateLimiter, batchSubtitleRateLimiter,
   stremioMetaRateLimiter,
   stremioCatalogRateLimiter,
   stremioSubtitleRateLimiter,
@@ -91,7 +91,7 @@ import {
   createLogger,
   Env,
   VARIANT_PATH_ROUTE,
-  batches,
+  installation,
 } from '@aiostreams/core';
 import { StremioTransformer } from '@aiostreams/core';
 import { createResponse } from './utils/responses.js';
@@ -225,11 +225,12 @@ stremioAuthRouter.use('/stream', (req,res,next) =>
   (res.locals.batch ? batchStreamRateLimiter : stremioStreamRateLimiter)(req,res,next));
 stremioAuthRouter.use('/meta', stremioMetaRateLimiter);
 stremioAuthRouter.use('/catalog', stremioCatalogRateLimiter);
-stremioAuthRouter.use('/subtitles', stremioSubtitleRateLimiter);
+stremioAuthRouter.use('/subtitles', (req,res,next) =>
+  (res.locals.batch ? batchSubtitleRateLimiter : stremioSubtitleRateLimiter)(req,res,next));
 stremioAuthRouter.use(userDataMiddleware);
 stremioAuthRouter.use(async (req,res,next)=>{
   if (!req.userData || !app.locals.hasPersonal?.(req.userData.uuid)) return next();
-  if (res.locals.batch && res.locals.batch !== 'uhd') return next();
+  if (res.locals.batch && !['uhd','now'].includes(res.locals.batch)) return next();
   // Forward a narrow set of validated resources in process. Movie and series
   // playback always stays in Studio, never round-trips through StreamBridge.
   const path=req.path;
@@ -251,7 +252,7 @@ stremioAuthRouter.use('/addon_catalog', addonCatalog);
 const batchRouter = express.Router({ mergeParams: true });
 batchRouter.use((req, res, next) => {
   const { batch } = req.params as { batch?: string };
-  if (!batch || !Object.hasOwn(batches, batch)) return void res.sendStatus(404);
+  if (!batch || !(batch === 'uhd' || Object.hasOwn(installation, batch))) return void res.sendStatus(404);
   res.locals.batch = batch;
   next();
 });

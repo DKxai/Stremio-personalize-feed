@@ -117,16 +117,17 @@ export class AIOStreams {
   public async streamProviders(type: string, id: string) {
     await this.prepare('stream');
     const { userData: user, addons } = this.ctx;
-    // Preserve configs whose conditions or side effects require one pipeline.
-    if (addons.length < 2 ||
-        (user.groups?.enabled !== false && user.groups?.groupings?.length) ||
-        user.preloadStreams?.enabled || user.precacheNextEpisode ||
-        (user.resultLimits?.global ?? Infinity) < 3)
-      return [this.discover()];
+    // Instant mode is explicitly selected. Run eligible providers independently
+    // without speculative playback, paid prefetch or cross-provider wait rules.
+    // Normal installs still honour conditional groups and preloading.
+    if (!addons.length) return [this.discover()];
 
     return addons.map(async addon => {
       const engine = new AIOStreams({
         ...user,
+        groups: undefined,
+        preloadStreams: undefined,
+        precacheNextEpisode: false,
         dynamicAddonFetching: { enabled: false },
       }, { ...this.ctx.options, streamPartition: addon.instanceId });
       engine.ctx.addons = [addon];
@@ -157,7 +158,7 @@ export class AIOStreams {
 
   // Start the subtitle deadline before manifest discovery. A slow stream-only
   // addon with unknown resource types cannot delay an available native track.
-  public async progressiveSubtitles(type: string, id: string, extras?: string) {
+  public async progressiveSubtitles(type: string, id: string, extras?: string, complete=false) {
     await this.prepare('subtitles');
     return _getSubtitles(this.ctx, type, id, extras, async addon => {
       const ctx: AIOStreamsContext = {
@@ -169,7 +170,7 @@ export class AIOStreams {
       if (ctx.addonInitialisationErrors.length) throw Error('Provider unavailable');
       buildResources(ctx);
       return getAddonsForResource(ctx, 'subtitles', type, id).length > 0;
-    });
+    },complete);
   }
 
   public async getSubtitles(type: string, id: string, extras?: string) {

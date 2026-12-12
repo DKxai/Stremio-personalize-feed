@@ -207,7 +207,7 @@ export const userDataMiddleware = async (
 
       // Embedded Home rows only consume the authenticated owner binding.
       // No provider URLs or secrets are needed by the in-process feed.
-      if ((!res.locals.batch || res.locals.batch === 'uhd') &&
+      if ((!res.locals.batch || ['uhd','now'].includes(res.locals.batch)) &&
           /^\/catalog\/(movie|series|tv)\/pf-[a-z0-9-]+(?:\/[^/]+)?\.json$/.test(req.path) &&
           req.app.locals.hasPersonal?.(uuid)) {
         const result = await req.app.locals.personalResource(req.path);
