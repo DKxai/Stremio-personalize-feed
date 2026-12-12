@@ -19,7 +19,7 @@ export interface HomeSnapshot {
 }
 export interface HomeIdentity { profile: Profile; type: MediaType; catalog: CatalogId }
 const MINUTE = 60_000;
-const urgent = new Set<CatalogId>(['anime-episodes','anime-season','recent','trending']);
+const urgent = new Set<CatalogId>(['cinema','anime-episodes','anime-season','recent','trending']);
 const diversityRows = new Set<CatalogId>(['recommended','lang-ko','lang-ja','lang-zh','lang-en','anime','gems','because','gameshow']);
 export function homePolicy(id: CatalogId) {
   return { fresh: id === 'trending' ? 30*MINUTE : urgent.has(id) ? 10*MINUTE : 20*MINUTE,

@@ -135,3 +135,24 @@ test('origin preferences change the discovery query and cache identity independe
   assert(requests.some(url => url.searchParams.get('with_origin_country') === 'KR'));
   assert(requests.every(url => !url.searchParams.has('watch_region')));
 });
+
+test('cinema uses regional theatrical dates, includes re-releases and excludes future or unconfirmed dates',async()=>{
+  const requests:URL[]=[];
+  const client=new TmdbClient({token:'mock'},undefined,async input=>{
+    const url=new URL(String(input));requests.push(url);
+    if(url.pathname.endsWith('/discover/movie'))return Response.json({total_pages:1,results:
+      ['2026-11-07','2026-11-08','2026-09-26',undefined,'2026-09-27'].map((release_date,i)=>({id:i+1,release_date}))});
+    const id=Number(url.pathname.split('/').pop());
+    return Response.json({id,title:'Movie '+id,imdb_id:'tt100000'+id,release_date:'2001-01-01',genres:[{id:18}]});
+  });
+  const library=new LiveLibrary(client,undefined,()=>now);
+  const {titles}=await library.candidates({...profile,region:'VN'},'movie','cinema',{genre:'Drama'});
+  assert.deepEqual(titles.map(t=>t.releaseDate),['2026-11-07','2026-09-27']);
+  assert.ok(titles.every(t=>t.year===2001 && t.activityNote?.includes('VN')));
+  const query=requests[0]!.searchParams;
+  assert.equal(query.get('region'),'VN');assert.equal(query.get('with_release_type'),'3|2');
+  assert.equal(query.get('release_date.gte'),'2026-09-27');assert.equal(query.get('release_date.lte'),'2026-11-07');
+  assert.equal(query.get('with_genres'),'18');assert(!query.has('with_watch_providers'));
+  assert(!requests.some(u=>u.pathname.includes('/watch/providers')||/movie\/[234]$/.test(u.pathname)));
+  assert.equal((await library.candidates(profile,'series','cinema')).titles.length,0);
+});

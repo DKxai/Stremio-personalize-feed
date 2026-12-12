@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Sports, hlsEdge, isEventLive } from '../apps/api/services/sports.js';
+import { SportsPool, parseSportsSources, Sports, hlsEdge, isEventLive } from '../apps/api/services/sports.js';
 
 const now = Date.parse('2026-12-11T19:00:00Z');
 const event = {id:'streamed:football-match-123',name:'A vs B',category:'football',releaseInfo:'LIVE',description:'LIVE NOW'};
@@ -82,4 +82,34 @@ test('replays use advertised Recaps only, hide score and image, and never probe 
   assert.equal(preview.name,'A • B');
   assert.equal(preview.poster,undefined);
   assert.equal((await sports.play(preview.id)).length,1);
+});
+test('multi-provider F1 merges active feeds, drops duplicates, replay and an offline provider',async()=>{
+  const sources=parseSportsSources(JSON.stringify(['A','B','C'].map(name=>({name,manifest:'https://sports.example/'+name+'/manifest.json',type:'sport',live:'now'}))));
+  const counts=new Map<string,number>();
+  const race={...event,category:'F1',name:'Formula 1 Grand Prix',released:new Date(now-60000).toISOString()};
+  assert(!isEventLive(event,now,undefined,true));
+  assert(!isEventLive({...race,name:'F1 xem lại'},now,undefined,true));
+  assert(!isEventLive({...race,released:new Date(now-6*3600000).toISOString()},now,undefined,true));
+  const pool=new SportsPool(undefined,[],sources,async input=>{
+    const {origin,pathname}=new URL(String(input));
+    if(pathname.startsWith('/C/'))return new Response('',{status:503});
+    if(pathname.includes('/catalog/'))return Response.json({metas:[{...race,id:'race-'+pathname[1]}]});
+    if(pathname.includes('/stream/'))return Response.json({streams:[
+      {url:origin+'/replay',name:'Replay'},{url:origin+'/'+pathname[1]+'/main'},{url:origin+'/alt'},{url:origin+'/alt'},
+      {url:'https://other.example/test'}]});
+    if(pathname.endsWith('.ts'))return new Response(new Uint8Array([0x47,0,1,2]));
+    counts.set(pathname,1+(counts.get(pathname)??0));
+    return new Response(fixture(counts.get(pathname)!));
+  },()=>now,async()=>{});
+  const events=await pool.events(false);
+  assert.equal(events.length,1);
+  const first=events[0]!;
+  assert.equal(first.group,'F1');
+  assert.equal(pool.preview(first).streamCount,3);
+  assert.deepEqual((await pool.play(first.id)).map(s=>s.name),['A','B','A']);
+  assert(!counts.has('/replay'));
+  assert(pool.stats().sources[2]?.failed);
+  assert(pool.stats().blockedOrigin);
+  assert(!JSON.stringify(pool.stats()).includes('manifest.json'));
+  assert.throws(()=>parseSportsSources(JSON.stringify([...sources,sources[0]])));
 });

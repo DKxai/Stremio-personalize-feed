@@ -37,6 +37,7 @@ export function catalogViews(preferences: Partial<FeedPreferences> = {}, hasHist
   const compact = prefs.homeExtras.includes('compact-home');
   add('recommended', ['series', 'movie']);
   if (prefs.preferAnime) add('anime-episodes', ['series']);
+  add('cinema', ['movie']);
   add('recent', ['series', 'movie'], true, Object.keys(releaseViews));
   add('trending', ['series', 'movie'], true, PLATFORMS.filter(platform => prefs.platforms.includes(platform.id)).map(platform => platform.name));
   const languages = [...LANGUAGES].sort((a, b) =>
@@ -59,6 +60,7 @@ export function catalogViews(preferences: Partial<FeedPreferences> = {}, hasHist
 
 export function selectCatalog(profile: Profile, id: CatalogId, type: MediaType, option?: string) {
   const invalid = () => Object.assign(new Error('Bộ lọc không hợp lệ cho danh mục này.'), { statusCode: 400 });
+  if (id === 'cinema' && type !== 'movie') throw invalid();
   if (id === 'tv-shows' || id === 'gameshow') {
     if (type !== 'series' || (option && option !== 'Tất cả' && !Object.hasOwn(showCountries, option))) throw invalid();
     return { profile, id, country: option ? showCountries[option] : undefined };

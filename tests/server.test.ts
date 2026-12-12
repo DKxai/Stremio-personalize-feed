@@ -43,7 +43,7 @@ test('health, onboarding assets, unconfigured manifest and CORS work', async () 
   assert.match((await app.inject('/assets/configure.js')).body, /api\/profiles/);
   const response = await app.inject('/manifest.json');
   const manifest = response.json();
-  assert.equal(manifest.catalogs.length, 26);
+  assert.equal(manifest.catalogs.length, 27);
   assert.equal(manifest.behaviorHints.configurationRequired, true);
   assert.equal(response.headers['access-control-allow-origin'], '*');
   assert(!manifest.resources.includes('stream'));
@@ -67,6 +67,7 @@ test('create two isolated profiles and store only a token hash', async () => {
 
 test('every catalog serves valid IMDb previews for both types', async () => {
   for (const type of ['movie', 'series']) for (const { id } of CATALOGS) {
+    if(id==='cinema' && type==='series'){assert.equal((await app.inject(catalog(id,type))).statusCode,400);continue;}
     const filters: Record<string, string> = { languages: 'Tiếng Anh', origins: 'Nhật Bản', library: 'Đã xem' };
     if ((id === 'languages' && type === 'series') || (['tv-shows','gameshow'].includes(id) && type === 'movie')) continue;
     const filter = filters[id] ? '/' + new URLSearchParams({ genre: filters[id] }) : '';
@@ -74,7 +75,7 @@ test('every catalog serves valid IMDb previews for both types', async () => {
     assert.equal(response.statusCode, 200, response.body);
     const { metas } = response.json();
     if (['recommended', 'because', 'genres', 'gems', 'top'].includes(id)) assert(metas.length > 0, type + ':' + id);
-    if (['trending', 'new30', 'new60', 'new90', 'anime-new'].includes(id)) assert.equal(metas.length, 0, 'Demo must not pretend to serve live releases');
+    if (['cinema','trending', 'new30', 'new60', 'new90', 'anime-new'].includes(id)) assert.equal(metas.length, 0, 'Demo must not pretend to serve live releases');
     for (const meta of metas) { assert.match(meta.id, /^tt\d+$/); assert.equal(meta.type, type); assert(meta.name); assert.match(meta.poster, /^https:/); }
     assert.match(response.headers['cache-control'] as string, /no-store/);
   }

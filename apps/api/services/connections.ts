@@ -7,16 +7,16 @@ type Links = Partial<Record<Kind,string>>;
 
 // The profile capability is random (32 bytes). Only its hash lives in User.
 // Bind each encrypted link to the owner and provider, using a fresh nonce on every write.
-function key(token:string, userId:string, kind:Kind) {
+export function key(token:string, userId:string, kind:Kind|'sports-editor') {
   return Buffer.from(hkdfSync('sha256', token, userId, 'hub-manifest-v1/'+kind, 32));
 }
-function seal(text:string, secret:Buffer) {
+export function seal(text:string, secret:Buffer) {
   const nonce = randomBytes(12);
   const cipher = createCipheriv('aes-256-gcm',secret,nonce);
   const ciphertext = Buffer.concat([cipher.update(text,'utf8'),cipher.final()]);
   return Buffer.concat([nonce,cipher.getAuthTag(),ciphertext]).toString('base64');
 }
-function open(text:string, secret:Buffer) {
+export function open(text:string, secret:Buffer) {
   const raw = Buffer.from(text,'base64');
   const decipher = createDecipheriv('aes-256-gcm',secret,raw.subarray(0,12));
   decipher.setAuthTag(raw.subarray(12,28));
