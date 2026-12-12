@@ -1,10 +1,10 @@
 # Personal Hub · Botkeep
 
-Bản triển khai dành cho GitHub Import. Mã nguồn đầy đủ và bộ build Docker nằm ở [bản nguồn 9e470d3](https://github.com/DKxai/Stremio-personalize-feed/tree/9e470d35ef0ddca917b6576a4203792950ef719d). Nhánh này đóng gói sẵn Feed, Studio, giao diện và trình phát web. Không merge nhánh triển khai ngược vào main.
+Bản triển khai dành cho GitHub Import. Mã nguồn đầy đủ và bộ build Docker nằm ở [bản nguồn 7c14ba4](https://github.com/DKxai/Stremio-personalize-feed/tree/7c14ba4e785118271dd686dc0eccbe9beadc66b7). Nhánh này đóng gói sẵn Feed, Studio, giao diện và trình phát web. Không merge nhánh triển khai ngược vào main.
 
 ## Cập nhật Studio đang chạy
 
-Dùng nhánh **botkeep-progressive** và **Merge files**. Giữ nguyên thư mục dữ liệu, .env và khóa. Khởi động lại một lần, kiểm tra `/health` có `build` bằng `studio-fast-v4`. Đăng nhập, mở đúng hồ sơ, chọn **Stremio**, kiểm tra số catalog và đồng bộ lại Studio. Không cần cài thêm Personal Feed. Xem [hướng dẫn đồng bộ và Phim chiếu rạp](docs/STUDIO.md#cài-vào-stremio).
+Dùng nhánh **botkeep-progressive** và **Merge files**. Giữ nguyên thư mục dữ liệu, .env và khóa. Khởi động lại một lần, kiểm tra `/health` có `build` bằng `studio-live-v5`. Đăng nhập, mở đúng hồ sơ, chọn **Stremio**, kiểm tra số hàng phim lẻ, chọn **Bật tải từng nguồn · V5** hoặc **Cập nhật bộ nhanh V5**, sau đó mở lại Stremio. Dùng **Dành cho bạn → Nguồn ngay** để xem từng đợt trên web. Không cần cài thêm Personal Feed. Xem [hướng dẫn đồng bộ và Phim chiếu rạp](docs/STUDIO.md#cài-vào-stremio).
 
 ## Cập nhật đang tạm dừng
 
