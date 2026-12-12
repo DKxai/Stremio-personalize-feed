@@ -41,9 +41,9 @@ router.get(
       const { type, id } = req.params;
       const extras = rawExtras(req);
 
-      const engine = await new AIOStreams(req.userData).initialise('subtitles');
+      const engine = new AIOStreams(req.userData);
       const result = transformer.transformSubtitles(
-        await engine.getSubtitles(type, id, extras)
+        await engine.progressiveSubtitles(type, id, extras)
       );
       const uuid = req.userData.uuid;
       if (uuid && req.app.locals.hasTranslation?.(uuid))

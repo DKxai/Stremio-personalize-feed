@@ -19,7 +19,16 @@ export class HomeWarmer {
     private readonly owner?:string, private readonly enabled=true) {}
   start() {
     if(!this.enabled || this.timer || this.closed) return;
-    if(this.owner) this.active.set(this.owner,{id:this.owner,expires:Infinity,cursor:0,version:-1});
+    if(this.owner) {
+      this.active.set(this.owner,{id:this.owner,expires:Infinity,cursor:0,version:-1});
+      // Prime the owner's first shelf after boot, without delaying readiness.
+      this.firstRowTimer=setTimeout(()=>{
+        this.firstRowTimer=undefined;
+        this.nextEarlyWarm=Date.now()+5000;
+        void this.tick(this.owner);
+      },750);
+      this.firstRowTimer.unref();
+    }
     this.timer=setInterval(()=>{void this.tick();},30_000);
     this.timer.unref();
   }

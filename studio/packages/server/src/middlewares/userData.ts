@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { Request, Response, NextFunction } from 'express';
 import {
   createLogger,
@@ -22,6 +23,28 @@ import { syncUserDataUrls } from '../utils/syncUserData.js';
 import { buildVariantRequestContext } from '../utils/variant-context.js';
 
 const logger = createLogger('server');
+
+// Companion requests have already authenticated and resolved variants. Share
+// only in-flight work for identical effective configs, including client IP.
+type Config = Parameters<typeof syncUserDataUrls>[0];
+const validating = new Map<string, Promise<Config>>();
+async function readConfig(config: Config, resource: string, batch: boolean) {
+  const run = async () => validateConfig(await syncUserDataUrls(config), {
+    skipVariantValidation: true,
+    resourceRead: ['stream', 'subtitles', 'meta', 'catalog', 'manifest.json'].includes(resource),
+    skipErrorsFromAddonsOrProxies: true,
+    decryptValues: true,
+  });
+  if (!batch || resource !== 'stream') return run();
+  const key = createHash('sha256').update(JSON.stringify(config)).digest('hex');
+  let pending = validating.get(key);
+  if (!pending) {
+    if (validating.size >= 64) return run();
+    pending = run().finally(() => validating.delete(key));
+    validating.set(key, pending);
+  }
+  return structuredClone(await pending);
+}
 
 // Valid resources that require authentication
 const VALID_RESOURCES = [
@@ -182,14 +205,18 @@ export const userDataMiddleware = async (
         return;
       }
 
-      userData = await syncUserDataUrls(userData);
+      // Embedded Home rows only consume the authenticated owner binding.
+      // No provider URLs or secrets are needed by the in-process feed.
+      if ((!res.locals.batch || res.locals.batch === 'uhd') &&
+          /^\/catalog\/(movie|series|tv)\/pf-[a-z0-9-]+(?:\/[^/]+)?\.json$/.test(req.path) &&
+          req.app.locals.hasPersonal?.(uuid)) {
+        const result = await req.app.locals.personalResource(req.path);
+        res.set('Cache-Control', 'private, no-store').status(result.status).json(result.body);
+        return;
+      }
 
       try {
-        userData = await validateConfig(userData, {
-          skipVariantValidation: true,
-          skipErrorsFromAddonsOrProxies: true,
-          decryptValues: true,
-        });
+        userData = await readConfig(userData, resource, Boolean(res.locals.batch));
       } catch (error: any) {
         if (constants.RESOURCES.includes(resource as Resource)) {
           res.status(200).json(

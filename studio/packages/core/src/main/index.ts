@@ -74,8 +74,13 @@ export class AIOStreams {
     };
   }
 
-  public async initialise(resource?: 'stream' | 'subtitles'): Promise<AIOStreams> {
+  public async initialise(resource?: 'stream' | 'subtitles' | 'meta'): Promise<AIOStreams> {
     if (this.ctx.isInitialised) return this;
+    await this.prepare(resource);
+    return this.discover();
+  }
+
+  private async prepare(resource?: 'stream' | 'subtitles' | 'meta') {
     await applyPresets(this.ctx);
     if (resource) {
       // A slow subtitle-only manifest must not hold up playback, or vice versa.
@@ -83,6 +88,9 @@ export class AIOStreams {
         !a.resources?.length || a.resources.includes(resource));
     }
     await assignPublicIps(this.ctx);
+  }
+
+  private async discover() {
     await fetchManifests(this.ctx);
     buildResources(this.ctx);
     this.ctx.isInitialised = true;
@@ -105,28 +113,26 @@ export class AIOStreams {
     return _getStreams(this.ctx, id, type, preCaching);
   }
 
-  /** Reuse manifest discovery, keeping per-provider filter state and caches separate. */
-  public streamProviders(type: string, id: string): AIOStreams[] {
-    this.checkInitialised();
-    const user = this.ctx.userData;
-    const addons = getAddonsForResource(this.ctx, 'stream', type, id);
-    // Conditional groups and preloading must continue to execute exactly once.
-    if (addons.length < 2 || (user.groups?.enabled !== false && user.groups?.groupings?.length) ||
-        user.preloadStreams?.enabled || user.precacheNextEpisode || (user.resultLimits?.global ?? Infinity) < 3)
-      return [this];
-    return addons.map(addon => {
-      const instanceId = addon.instanceId!;
+  /** Start each provider as soon as its own manifest is available. */
+  public async streamProviders(type: string, id: string) {
+    await this.prepare('stream');
+    const { userData: user, addons } = this.ctx;
+    // Preserve configs whose conditions or side effects require one pipeline.
+    if (addons.length < 2 ||
+        (user.groups?.enabled !== false && user.groups?.groupings?.length) ||
+        user.preloadStreams?.enabled || user.precacheNextEpisode ||
+        (user.resultLimits?.global ?? Infinity) < 3)
+      return [this.discover()];
+
+    return addons.map(async addon => {
       const engine = new AIOStreams({
         ...user,
         dynamicAddonFetching: { enabled: false },
       }, { ...this.ctx.options, streamPartition: addon.instanceId });
-      Object.assign(engine.ctx, {
-        isInitialised: true,
-        addons: [addon],
-        supportedResources: { [instanceId]: this.ctx.supportedResources[instanceId] },
-        manifests: this.ctx.manifests,
-      });
-      return engine;
+      engine.ctx.addons = [addon];
+      await engine.discover();
+      if (engine.ctx.addonInitialisationErrors.length) throw Error('Provider unavailable');
+      return getAddonsForResource(engine.ctx, 'stream', type, id).length ? engine : null;
     });
   }
 
@@ -147,6 +153,23 @@ export class AIOStreams {
 
   public async getMeta(type: string, id: string) {
     return _getMeta(this.ctx, type, id);
+  }
+
+  // Start the subtitle deadline before manifest discovery. A slow stream-only
+  // addon with unknown resource types cannot delay an available native track.
+  public async progressiveSubtitles(type: string, id: string, extras?: string) {
+    await this.prepare('subtitles');
+    return _getSubtitles(this.ctx, type, id, extras, async addon => {
+      const ctx: AIOStreamsContext = {
+        ...this.ctx, addons: [addon], addonInitialisationErrors: [],
+        manifests: {}, supportedResources: {}, finalResources: [],
+        finalCatalogs: [], finalAddonCatalogs: [],
+      };
+      await fetchManifests(ctx);
+      if (ctx.addonInitialisationErrors.length) throw Error('Provider unavailable');
+      buildResources(ctx);
+      return getAddonsForResource(ctx, 'subtitles', type, id).length > 0;
+    });
   }
 
   public async getSubtitles(type: string, id: string, extras?: string) {

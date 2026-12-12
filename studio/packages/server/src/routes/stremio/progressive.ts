@@ -107,14 +107,14 @@ async function collect(
   provideStreamData: boolean,
   publish: (b: Batch, result: AIOStreamResponse) => void
 ) {
-  const base = await new AIOStreams(user).initialise('stream');
-  const disableAutoplay = await base.shouldStopAutoPlay(type, id);
+  const base = new AIOStreams(user);
+  const autoplay = base.shouldStopAutoPlay(type, id).catch(() => true);
   const transformer = new StremioTransformer(user);
-  const providers = base.streamProviders(type, id);
+  const providers = await base.streamProviders(type, id);
   const used = new Set<Batch>();
   const sent: ParsedStream[] = [];
   const keys = new Set<string>();
-  const candidates: ParsedStream[] = [];
+  const candidates = new Map<string, ParsedStream>();
   const errors: AIOStreamsError[] = [];
   const stats: { title: string; description: string; forced?: boolean }[] = [];
   let last: AIOStreams | undefined;
@@ -132,7 +132,7 @@ async function collect(
         errors: final ? errors : [],
       },
       engine.getStreamContext()!.toFormatterContext(streams),
-      { provideStreamData, disableAutoplay }
+      { provideStreamData, disableAutoplay: await autoplay }
     );
     used.add(batch);
     sent.push(...streams);
@@ -144,20 +144,25 @@ async function collect(
   // is serialized so concurrent completions cannot claim the same slot twice.
   let queue = Promise.resolve();
   await Promise.all(
-    providers.map(async (engine) => {
+    providers.map(async (pending) => {
       try {
+        const engine = await pending;
+        if (!engine) return;
         const response = await engine.getStreams(id, type);
         queue = queue
           .then(async () => {
             last = engine;
             errors.push(...response.errors);
             stats.push(...response.data.statistics);
-            const ready = response.data.streams;
-            candidates.push(...ready);
-            const eligible = await base.limitStreams([
-              ...sent,
-              ...ready.filter((s) => !keys.has(identity(s))),
-            ]);
+            const ready = response.data.streams.filter((s) => {
+              const key = identity(s);
+              if (candidates.has(key)) return false;
+              candidates.set(key, s);
+              return true;
+            });
+            const eligible = await base.limitStreams([...sent, ...ready]);
+            const cap = user.resultLimits?.global || Infinity;
+            let slots = cap - sent.length;
             const groups = new Map<Batch, ParsedStream[]>();
             for (const stream of eligible.slice(sent.length)) {
               if (['info', 'error', 'statistic'].includes(stream.type))
@@ -167,10 +172,21 @@ async function collect(
               const list = groups.get(slot) ?? [];
               // Leave space for a higher-quality release from a later provider.
               if (providers.length > 1 && list.length >= 2) continue;
+              // A fast lower tier must not consume the final slot before 4K.
+              if (
+                providers.length > 1 &&
+                slots <= 1 &&
+                !slot.startsWith('uhd') &&
+                !used.has('uhd')
+              )
+                continue;
+              slots--;
               list.push(stream);
               groups.set(slot, list);
             }
-            for (const [slot, list] of groups) await emit(engine, slot, list);
+            await Promise.all(
+              [...groups].map(([slot, list]) => emit(engine, slot, list))
+            );
           })
           .catch(() => {
             errors.push({ description: 'Không định dạng được nguồn.' });
@@ -183,7 +199,7 @@ async function collect(
   await queue;
   if (!last) throw Error('No provider completed');
   const ranked = await last.rankStreams(
-    candidates.filter((s) => !keys.has(identity(s)))
+    [...candidates.values()].filter((s) => !keys.has(identity(s)))
   );
   const remaining = (await base.limitStreams([...sent, ...ranked])).slice(
     sent.length

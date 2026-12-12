@@ -1145,11 +1145,12 @@ export async function getSubtitles(
   ctx: AIOStreamsContext,
   type: string,
   id: string,
-  extras?: string
+  extras?: string,
+  discover?: (addon: Addon) => Promise<boolean>
 ): Promise<AIOStreamsResponse<Subtitle[]>> {
   logger.debug({ type, id, extras }, 'handling subtitle request');
 
-  const supportedAddons = getAddonsForResource(ctx, 'subtitles', type, id);
+  const supportedAddons = discover ? ctx.addons : getAddonsForResource(ctx, 'subtitles', type, id);
   const parsedExtras = new ExtrasParser(extras);
 
   const errors: AIOStreamsError[] = ctx.addonInitialisationErrors.map(
@@ -1164,6 +1165,8 @@ export async function getSubtitles(
   let closed = false;
   const tasks = supportedAddons.map(async (addon,i) => {
     try {
+      if (discover && !(await discover(addon))) return;
+      if (closed) return;
       const rows = await new Wrapper(addon).getSubtitles(type, id, parsedExtras.toString());
       if (closed) return;
       lists[i] = rows;

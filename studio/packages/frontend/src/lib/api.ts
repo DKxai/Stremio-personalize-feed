@@ -760,7 +760,7 @@ export async function syncChangedAccounts(credentials:Credentials){
   return api<(LinkedAccountPushAllResult & {unchanged?:boolean})[]>('POST /linked-accounts/sync',authed(credentials));
 }
 export async function personalProfile(credentials: Credentials, enabled?: boolean,translate?:boolean,initialise=false) {
-  return api<{enabled:boolean;translate:boolean;aiReady:boolean;otherProfile:boolean;catalogs:{id:string;name:string;type:string}[]}>('POST /linked-accounts/personal', {
+  return api<{enabled:boolean;translate:boolean;aiReady:boolean;aiProvider?:string;otherProfile:boolean;catalogs:{id:string;name:string;type:string}[]}>('POST /linked-accounts/personal', {
     ...authed(credentials), body: { enabled,translate,initialise },
   });
 }

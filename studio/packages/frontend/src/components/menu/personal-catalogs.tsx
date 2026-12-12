@@ -5,7 +5,12 @@ import { useUserData } from '@/context/userData';
 import { useMenu } from '@/context/menu';
 import { useStatus } from '@/context/status';
 import { useSession } from '@/context/session';
-import { fetchManifest, personalProfile, pushLinkedAccount } from '@/lib/api';
+import {
+  fetchManifest,
+  personalProfile,
+  pushLinkedAccount,
+  setProgressiveStreams,
+} from '@/lib/api';
 import { linkedAccountsQuery } from '@/lib/queries';
 
 type State = Awaited<ReturnType<typeof personalProfile>>;
@@ -217,13 +222,79 @@ export function PersonalCatalogs({
                   </Button>
                 )}
               </div>
+              {linked
+                .filter((a) => a.config.manifestUrls.length === 1)
+                .map((a) => (
+                  <div
+                    key={a.id}
+                    className="flex flex-wrap items-center justify-between gap-2 border-t border-gray-700 pt-3"
+                  >
+                    <div>
+                      <strong>
+                        {a.label} ·{' '}
+                        {a.config.progressive
+                          ? 'Đang tải từng nguồn'
+                          : 'Đang gộp nguồn'}
+                      </strong>
+                      <p className="text-gray-400">
+                        Chọn All trong Stremio để xem nhóm có trước và nhận thêm
+                        4K, FHD, HD.
+                      </p>
+                    </div>
+                    {!a.config.progressive && (
+                      <Button
+                        disabled={busy}
+                        onClick={async () => {
+                          if (
+                            !window.confirm(
+                              'Cập nhật Studio và thêm 5 mục chỉ tải nguồn trên ' +
+                                a.label +
+                                '? Có thể gộp lại trong Linked accounts.'
+                            )
+                          )
+                            return;
+                          working(true);
+                          fail('');
+                          try {
+                            await setProgressiveStreams(
+                              { uuid, password },
+                              a.id,
+                              true
+                            );
+                            await refetch();
+                            notify('Đã bật. Mở lại Stremio và chọn All.');
+                          } catch {
+                            fail(
+                              'Không bật được tải từng nguồn. Kiểm tra Linked accounts.'
+                            );
+                          } finally {
+                            working(false);
+                          }
+                        }}
+                      >
+                        Bật tải từng nguồn
+                      </Button>
+                    )}
+                  </div>
+                ))}
               <details>
                 <summary className="cursor-pointer text-gray-300">
                   Quản lý hồ sơ và phụ đề AI
                 </summary>
                 <p className="my-2">
-                  Nếu thiếu bản Việt, mở bản AI sẽ gửi lời thoại đến OpenAI và
-                  có thể phát sinh phí. Trình phát có thể tự chọn bản này.
+                  {current.aiReady && (
+                    <>
+                      Dịch sang tiếng Việt qua {current.aiProvider}. Khi trình
+                      phát mở bản AI, kể cả tự chọn, lời thoại sẽ được gửi đi.
+                      Giữ thời gian của phụ đề gốc.{' '}
+                      {current.aiProvider === 'Gemini' &&
+                        'Dùng dự án Free Tier. Google có thể dùng lời thoại để cải thiện sản phẩm.'}
+                      {current.aiProvider === 'Azure' &&
+                        'Dùng tài nguyên Translator F0.'}
+                      {current.aiProvider === 'OpenAI' &&
+                        'API này có thể phát sinh phí.'}
+                    </>
+                  )}
                 </p>
                 <div className="flex flex-wrap gap-2">
                   {current.aiReady ? (
@@ -235,7 +306,11 @@ export function PersonalCatalogs({
                       {current.translate ? 'Tắt dịch AI' : 'Bật dịch AI'}
                     </Button>
                   ) : (
-                    <p>Chưa thiết lập STUDIO_AI_SUBTITLE_KEY trên máy chủ.</p>
+                    <p>
+                      Đặt STUDIO_GEMINI_API_KEY (Free Tier) hoặc
+                      STUDIO_AZURE_TRANSLATOR_KEY (F0) trên máy chủ rồi khởi
+                      động lại.
+                    </p>
                   )}
                   <Button
                     disabled={busy}

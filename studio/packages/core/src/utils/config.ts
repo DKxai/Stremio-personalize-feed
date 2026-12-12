@@ -115,6 +115,8 @@ export function getEnvironmentServiceDetails(): typeof constants.SERVICE_DETAILS
 export interface ValidateConfigOptions {
   /** Read paths only: variants have already been applied and schema-checked. */
   skipVariantValidation?: boolean;
+  /** Authenticated resource reads initialise their own engines immediately. */
+  resourceRead?: boolean;
   skipErrorsFromAddonsOrProxies?: boolean;
   decryptValues?: boolean;
   increasedManifestTimeout?: boolean;
@@ -436,7 +438,7 @@ export async function validateConfig(
   );
 
   const posterService = createPosterService(config);
-  if (config.posterService && posterService) {
+  if (!options?.resourceRead && config.posterService && posterService) {
     try {
       await posterService.validateApiKey();
     } catch (error) {
@@ -469,7 +471,7 @@ export async function validateConfig(
   }
 
   // validate tmdb auth if it is needed or if it is provided in the config.
-  if (needTmdb || config.tmdbAccessToken || config.tmdbApiKey) {
+  if (!options?.resourceRead && (needTmdb || config.tmdbAccessToken || config.tmdbApiKey)) {
     try {
       const tmdb = new TMDBMetadata({
         accessToken: config.tmdbAccessToken,
@@ -489,7 +491,7 @@ export async function validateConfig(
     }
   }
 
-  if (config.tvdbApiKey) {
+  if (!options?.resourceRead && config.tvdbApiKey) {
     try {
       const tvdb = new TVDBMetadata({
         apiKey: config.tvdbApiKey,
@@ -508,6 +510,7 @@ export async function validateConfig(
 
   await validateRegexes(config, options?.skipErrorsFromAddonsOrProxies);
 
+  if (options?.resourceRead) return config;
   await new AIOStreams(ensureDecrypted(config), {
     skipFailedAddons: options?.skipErrorsFromAddonsOrProxies ?? false,
     increasedManifestTimeout: options?.increasedManifestTimeout ?? false,

@@ -1,4 +1,4 @@
-import { translationHandler } from './routes/stremio/translation.js';
+import { translationHandler, translationProvider } from './routes/stremio/translation.js';
 import express, { Express } from 'express';
 import {
   userApi,
@@ -99,6 +99,7 @@ import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
 const app: Express = express();
+app.locals.translationProvider = translationProvider;
 app.set('trust proxy', (addr: string) => isTrustedIp(addr));
 const logger = createLogger('server');
 
@@ -232,8 +233,7 @@ stremioAuthRouter.use(async (req,res,next)=>{
   // Forward a narrow set of validated resources in process. Movie and series
   // playback always stays in Studio, never round-trips through StreamBridge.
   const path=req.path;
-  if (!/^\/catalog\/(movie|series|tv)\/pf-[a-z0-9-]+(?:\/[^/]+)?\.json$/.test(path) &&
-      !/^\/(meta|stream)\/tv\/pf-tv-[a-z0-9-]+\.json$/.test(path) &&
+  if (!/^\/(meta|stream)\/tv\/pf-tv-[a-z0-9-]+\.json$/.test(path) &&
       !/^\/(player|library)\/(movie|series)\/tt[0-9:%]+\/[^/]+\.json$/i.test(path)) return next();
   const result=await app.locals.personalResource(path);
   res.set('Cache-Control','private, no-store').status(result.status).json(result.body);

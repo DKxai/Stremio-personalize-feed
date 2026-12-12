@@ -66,6 +66,7 @@ function Poster({ film, priority }: { film: Film; priority: boolean }) {
       {film.poster && !failed ? (
         <img
           alt={film.name}
+          fetchPriority={priority ? 'high' : 'auto'}
           loading={priority ? 'eager' : 'lazy'}
           decoding="async"
           referrerPolicy="no-referrer"
@@ -156,6 +157,10 @@ export function PersonalFeed({
   const [revision, reload] = useState(0);
   const nextPage = useRef<HTMLDivElement>(null);
   const offset = useRef(0);
+  const firstPages = useRef(
+    new Map<string, { until: number; films: Film[] }>()
+  );
+  const generation = useRef(0);
   const [term, setTerm] = useState('');
   const [query, setQuery] = useState('');
   const [more, setMore] = useState(false);
@@ -170,26 +175,43 @@ export function PersonalFeed({
     const ac = new AbortController();
     session()
       .then(async (key) => {
+        if (ac.signal.aborted) return;
+        setToken(key);
         const request = <T,>(url: string) =>
           api<T>(key, url, 'GET', undefined, ac.signal);
-        const [lib, data, hub] = await Promise.all([
-          request<Library>('/api/library'),
-          request<{ profile: Profile }>('/api/profile'),
-          request<{ sports?: object; channelCount?: number }>('/api/hub'),
-        ]);
-        if (ac.signal.aborted) return;
-        setProfile(data.profile);
-        setGenre(data.profile.genres);
-        setRegion(data.profile.region);
-        setLibrary(lib);
-        setConnected(Boolean(hub.sports || hub.channelCount));
-        setToken(key);
+        if (view === 'sports') {
+          const hub = await request<{ sports?: object; channelCount?: number }>(
+            '/api/hub'
+          );
+          if (!ac.signal.aborted)
+            setConnected(Boolean(hub.sports || hub.channelCount));
+        } else if (view === 'feed') {
+          await Promise.all([
+            request<Library>('/api/library').then((lib) => {
+              if (!ac.signal.aborted) setLibrary(lib);
+            }),
+            request<{ profile: Profile }>('/api/profile').then(
+              ({ profile }) => {
+                if (ac.signal.aborted) return;
+                setProfile(profile);
+                setGenre(profile.genres);
+                setRegion(profile.region);
+              }
+            ),
+          ]);
+        }
       })
       .catch((e) => {
         if (!ac.signal.aborted) setError(message(e));
       });
-    return () => ac.abort();
-  }, []);
+    return () => {
+      ac.abort();
+      firstPages.current.clear();
+      setToken('');
+      setProfile(undefined);
+      setConnected(false);
+    };
+  }, [view]);
   const path =
     '/' +
     token +
@@ -202,6 +224,7 @@ export function PersonalFeed({
     if (!token) return;
     const ac = new AbortController();
     setError('');
+    generation.current++;
     setBusy(true);
     setFilms([]);
     setMore(false);
@@ -209,11 +232,24 @@ export function PersonalFeed({
       const read = <T,>(url: string) =>
         api<T>(token, url, 'GET', undefined, ac.signal);
       if (view === 'feed') {
-        const data = await read<{ metas: Film[] }>(path + '.json');
+        const pages = firstPages.current;
+        const cached = pages.get(path);
+        const data =
+          cached && cached.until > Date.now()
+            ? { metas: cached.films }
+            : await read<{ metas: Film[] }>(path + '.json');
         if (!ac.signal.aborted) {
+          if (!query && data.metas.length && cached?.films !== data.metas) {
+            if (pages.size >= 8) pages.delete(pages.keys().next().value!);
+            pages.set(path, { until: Date.now() + 30000, films: data.metas });
+          }
           offset.current = data.metas.length;
           setFilms(data.metas);
-          setMore(data.metas.length === pageSize);
+          // Home can return just 8 posters with a valid continuation.
+          setMore(
+            data.metas.length > 0 &&
+              (pageSize === 30 || data.metas.length === pageSize)
+          );
         }
       } else if (view === 'monitor')
         setTimings(await read<Timings>('/api/performance'));
@@ -230,8 +266,11 @@ export function PersonalFeed({
       .finally(() => {
         if (!ac.signal.aborted) setBusy(false);
       });
-    return () => ac.abort();
-  }, [token, path, view, revision, connected]);
+    return () => {
+      generation.current++;
+      ac.abort();
+    };
+  }, [token, path, view, revision, connected, query, pageSize]);
   async function perform(action: () => Promise<void>) {
     if (busy) return;
     setBusy(true);
@@ -252,6 +291,7 @@ export function PersonalFeed({
         'POST',
         { mediaId: film.id, kind }
       );
+      firstPages.current.clear();
       setProfile(data.profile);
       const updated = data.profile;
       const inLibrary = [
@@ -278,19 +318,22 @@ export function PersonalFeed({
         'PUT',
         { genres: genre, region, favorites: profile?.favorites }
       );
+      firstPages.current.clear();
       setProfile(data.profile);
       reload((v) => v + 1);
     });
   const next = () =>
     perform(async () => {
+      const current = generation.current;
       const data = await api<{ metas: Film[] }>(
         token,
         path + (query ? '&' : '/') + 'skip=' + offset.current + '.json'
       );
+      if (generation.current !== current) return;
       const ids = new Set(films.map((f) => f.id));
       const extra = data.metas.filter((f) => !ids.has(f.id));
       offset.current += data.metas.length;
-      setMore(data.metas.length === pageSize && offset.current <= 10000);
+      setMore(extra.length > 0 && offset.current <= 10000);
       setFilms([...films, ...extra]);
     });
   useEffect(() => {
@@ -480,6 +523,10 @@ export function PersonalFeed({
           {library.source === 'fixtures' && (
             <p className="text-sm text-[--muted]">Đang xem dữ liệu mẫu.</p>
           )}
+        </>
+      )}
+      {view === 'feed' && token && (
+        <>
           {!busy && !error && !films.length && <p>Chưa có phim phù hợp.</p>}
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
             {films.map((item, index) => (
@@ -500,68 +547,70 @@ export function PersonalFeed({
                     {item.description}
                   </p>
                 </a>
-                <div className="flex justify-between py-2">
-                  <button
-                    aria-label={
-                      profile.likes.includes(item.id) ? 'Bỏ thích' : 'Thích'
-                    }
-                    aria-pressed={profile.likes.includes(item.id)}
-                    className="p-2 aria-pressed:text-pink-400"
-                    disabled={busy}
-                    onClick={() =>
-                      change(
-                        item,
-                        profile.likes.includes(item.id) ? 'unlike' : 'like'
-                      )
-                    }
-                  >
-                    <BiHeart size={20} />
-                  </button>
-                  <button
-                    aria-label={
-                      profile.watched.includes(item.id)
-                        ? 'Bỏ đánh dấu đã xem'
-                        : 'Đã xem'
-                    }
-                    aria-pressed={profile.watched.includes(item.id)}
-                    className="p-2 aria-pressed:text-emerald-400"
-                    disabled={busy}
-                    onClick={() =>
-                      change(
-                        item,
+                {profile && (
+                  <div className="flex justify-between py-2">
+                    <button
+                      aria-label={
+                        profile.likes.includes(item.id) ? 'Bỏ thích' : 'Thích'
+                      }
+                      aria-pressed={profile.likes.includes(item.id)}
+                      className="p-2 aria-pressed:text-pink-400"
+                      disabled={busy}
+                      onClick={() =>
+                        change(
+                          item,
+                          profile.likes.includes(item.id) ? 'unlike' : 'like'
+                        )
+                      }
+                    >
+                      <BiHeart size={20} />
+                    </button>
+                    <button
+                      aria-label={
                         profile.watched.includes(item.id)
-                          ? 'unwatched'
-                          : 'watched'
-                      )
-                    }
-                  >
-                    <BiCheckCircle size={20} />
-                  </button>
-                  <button
-                    aria-label="Ẩn"
-                    className="p-2"
-                    disabled={busy}
-                    onClick={() => change(item, 'dislike')}
-                  >
-                    <BiHide size={20} />
-                  </button>
-                  <button
-                    aria-label={
-                      profile.saved.includes(item.id) ? 'Bỏ lưu' : 'Lưu phim'
-                    }
-                    aria-pressed={profile.saved.includes(item.id)}
-                    className="p-2 aria-pressed:text-purple-400"
-                    disabled={busy}
-                    onClick={() =>
-                      change(
-                        item,
-                        profile.saved.includes(item.id) ? 'unsave' : 'save'
-                      )
-                    }
-                  >
-                    <BiBookmark size={20} />
-                  </button>
-                </div>
+                          ? 'Bỏ đánh dấu đã xem'
+                          : 'Đã xem'
+                      }
+                      aria-pressed={profile.watched.includes(item.id)}
+                      className="p-2 aria-pressed:text-emerald-400"
+                      disabled={busy}
+                      onClick={() =>
+                        change(
+                          item,
+                          profile.watched.includes(item.id)
+                            ? 'unwatched'
+                            : 'watched'
+                        )
+                      }
+                    >
+                      <BiCheckCircle size={20} />
+                    </button>
+                    <button
+                      aria-label="Ẩn"
+                      className="p-2"
+                      disabled={busy}
+                      onClick={() => change(item, 'dislike')}
+                    >
+                      <BiHide size={20} />
+                    </button>
+                    <button
+                      aria-label={
+                        profile.saved.includes(item.id) ? 'Bỏ lưu' : 'Lưu phim'
+                      }
+                      aria-pressed={profile.saved.includes(item.id)}
+                      className="p-2 aria-pressed:text-purple-400"
+                      disabled={busy}
+                      onClick={() =>
+                        change(
+                          item,
+                          profile.saved.includes(item.id) ? 'unsave' : 'save'
+                        )
+                      }
+                    >
+                      <BiBookmark size={20} />
+                    </button>
+                  </div>
+                )}
               </article>
             ))}
           </div>
