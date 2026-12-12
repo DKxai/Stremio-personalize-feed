@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { DatabaseSync } from 'node:sqlite';
 import { randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -140,6 +141,8 @@ test('standalone Studio protects the owner, saves a config and keeps the new fee
   }
   await start();
   assert.equal((await call('/')).headers.get('location'), '/stremio/configure');
+  assert.equal((await (await call('/health')).json()).build,'studio-personal-v3');
+  assert.equal((await call('/manifest.json')).headers.get('location'),'/stremio/manifest.json');
   assert.ok(!(await session()).ok);
   assert.equal(
     (await call('/api/profiles', 'POST', { genres: ['Drama'], favorites: [] }))
@@ -287,7 +290,12 @@ test('standalone Studio protects the owner, saves a config and keeps the new fee
   const root = '/stremio/' + uuid + '/' + encryptedPassword;
   const manifest = await call(root + '/manifest.json');
   assert.ok(manifest.ok, 'manifest ' + manifest.status);
-  assert.ok((await manifest.json()).id);
+  const initialManifest=await manifest.json();
+  assert.ok(initialManifest.id);
+  assert.equal(initialManifest.resources.filter(r=>(r.name||r)==='catalog').length,1);
+  assert(initialManifest.resources.includes('catalog'));
+  assert.deepEqual(initialManifest.catalogs.map(c=>c.id),updated.catalogs.map(c=>c.id));
+  t.diagnostic('First install with no external add-ons contains '+initialManifest.catalogs.length+' catalogs');
   assert.match(manifest.headers.get('cache-control'), /no-store/);
   const headers = {
     authorization:
@@ -295,6 +303,41 @@ test('standalone Studio protects the owner, saves a config and keeps the new fee
   };
   const choose=(enabled,origin=base)=>call('/api/v1/linked-accounts/personal','POST',{enabled},{...headers,origin});
   assert.equal((await choose(true,'https://other.invalid')).status,403);
+  assert.equal((await (await choose()).json()).data.enabled,true);
+  const openProfile=()=>call('/api/v1/linked-accounts/personal','POST',{initialise:true},headers);
+  assert.equal((await choose(false)).status,200);
+  assert.equal((await (await openProfile()).json()).data.enabled,false);
+  assert.equal((await (await call(root+'/manifest.json')).json()).catalogs.length,0);
+  const savedProfile=await call('/api/v1/profiles','POST',{uuid,password:'Test-1!'+password,label:'Studio owner'});
+  assert.ok(savedProfile.ok);
+  const profileId=(await savedProfile.json()).data.profile.id;
+  assert.ok((await call('/api/v1/profiles/'+profileId,'PATCH',{alias:'studio-owner'})).ok);
+  await stop();
+  // Reproduce an earlier installation without a persisted selection.
+  const sqlite=new DatabaseSync(join(dir,'fresh.db'));
+  sqlite.exec("DELETE FROM HubConnection WHERE kind='embedded-profile'");
+  sqlite.close();
+  await start();
+  // No browser cookie is sent on an actual Stremio installation.
+  cookie='';
+  const deployed=await (await call(root+'/manifest.json')).json();
+  assert.equal(deployed.catalogs.length,updated.catalogs.length);
+  const indirect=await fetch(base+'/stremio/u/studio-owner/manifest.json');
+  assert.deepEqual((await indirect.json()).catalogs,deployed.catalogs);
+  const primary=await (await call(root+'/batch/uhd/manifest.json')).json();
+  assert.deepEqual(primary.catalogs,deployed.catalogs);
+  const companion=await (await call(root+'/batch/fhd/manifest.json')).json();
+  assert.deepEqual(companion.catalogs,[]);
+  assert(!(await openProfile()).ok);
+  await login();
+  token='';
+  const selected=(await (await openProfile()).json()).data;
+  assert.deepEqual(selected.catalogs.map(c=>c.id),updated.catalogs.map(c=>c.id));
+  const remember=await call('/api/v1/user/session','POST',{remember:true},headers);
+  assert.ok(remember.ok);
+  const configCookie=remember.headers.getSetCookie().map(v=>v.split(';')[0]).join('; ');
+  const fromSession=await call('/api/v1/linked-accounts/personal','POST',{initialise:true},{cookie:cookie+'; '+configCookie});
+  assert.equal((await fromSession.json()).data.enabled,true);
   assert.equal((await choose(true)).status,200);
   const builtIn=await (await call(root+'/manifest.json')).json();
   assert.equal(builtIn.catalogs.filter(c=>c.id==='pf-sports-now').length,1);
@@ -380,5 +423,11 @@ test('standalone Studio protects the owner, saves a config and keeps the new fee
   assert.ok((await profile()).saved.includes(films[0].id));
   assert.ok(!(await hub()).connections.includes('studio'));
   assert.equal((await (await choose()).json()).data.enabled,true);
+  assert.equal((await choose(false)).status,200);
+  await stop();
+  await start();
+  await login();
+  assert.equal((await (await openProfile()).json()).data.enabled,false);
+  assert.equal((await (await call(root+'/manifest.json')).json()).catalogs.length,0);
   assert.equal(await readFile(old, 'utf8'), 'untouched');
 });

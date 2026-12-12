@@ -1,10 +1,10 @@
 # Personal Hub · Botkeep
 
-Bản triển khai dành cho GitHub Import. Mã nguồn đầy đủ và bộ build Docker nằm ở [bản nguồn 457c213](https://github.com/DKxai/Stremio-personalize-feed/tree/457c21370d37580955a2d6e8435d16afcfb8669c). Nhánh này đóng gói sẵn Feed, Studio, giao diện và trình phát web. Không merge nhánh triển khai ngược vào main.
+Bản triển khai dành cho GitHub Import. Mã nguồn đầy đủ và bộ build Docker nằm ở [bản nguồn dae659a](https://github.com/DKxai/Stremio-personalize-feed/tree/dae659a5eefdf637fa6456ef2c15dbb9e63114cf). Nhánh này đóng gói sẵn Feed, Studio, giao diện và trình phát web. Không merge nhánh triển khai ngược vào main.
 
 ## Cập nhật Studio đang chạy
 
-Dùng nhánh **botkeep-progressive** và **Merge files**. Giữ nguyên thư mục dữ liệu, .env và khóa. Khởi động lại một lần, kiểm tra `/health` có `sportsEditor` bằng `true`. Sau đó chỉnh luồng ở **Live & Replay → Nguồn thể thao**. Xem [hướng dẫn đồng bộ và Phim chiếu rạp](docs/STUDIO.md#cài-vào-stremio).
+Dùng nhánh **botkeep-progressive** và **Merge files**. Giữ nguyên thư mục dữ liệu, .env và khóa. Khởi động lại một lần, kiểm tra `/health` có `build` bằng `studio-personal-v3`. Đăng nhập, mở đúng hồ sơ, chọn **Stremio**, kiểm tra số catalog và đồng bộ lại Studio. Không cần cài thêm Personal Feed. Xem [hướng dẫn đồng bộ và Phim chiếu rạp](docs/STUDIO.md#cài-vào-stremio).
 
 ## Cập nhật đang tạm dừng
 

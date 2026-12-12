@@ -185,7 +185,7 @@ export async function buildServer(db: PrismaClient, config: Config, providedMeta
 
   app.get('/health', async () => {
     await db.$queryRaw`SELECT 1`;
-    return { status: 'ok', version: '0.7.0', studio:Boolean(config.studio), build: 'personal-hub-sports-v2', sportsEditor:Boolean(config.editSports), metadata: library.mode, feedReady: library.mode === 'tmdb', storage: config.storageMode };
+    return { status: 'ok', version: '0.7.0', studio:Boolean(config.studio), build: config.studio ? 'studio-personal-v3' : 'personal-hub-sports-v2', sportsEditor:Boolean(config.editSports), metadata: library.mode, feedReady: library.mode === 'tmdb', storage: config.storageMode };
   });
   app.get('/', async (_request, reply) => reply.redirect('/configure'));
   app.get('/configure', async (_request, reply) => reply.type('text/html').send(configureHtml));
@@ -217,7 +217,7 @@ export async function buildServer(db: PrismaClient, config: Config, providedMeta
     const profile=await authenticate(request.headers.authorization);
     if(config.hubProfileId && !ownsHub(profile)) throw httpError(403,'Owner only');
     const memory=process.memoryUsage();const cpu=process.cpuUsage();
-    return {build:'personal-hub-sports-v2',uptimeSeconds:Math.round(process.uptime()),memory:{rssMb:Math.round(memory.rss/1048576),heapMb:Math.round(memory.heapUsed/1048576)},cpuSeconds:Math.round((cpu.user+cpu.system)/1e6),tmdb:tmdb?.stats(),stream:streams.stats(),warmer:warmer.stats(),...metrics.snapshot()};
+    return {build:config.studio?'studio-personal-v3':'personal-hub-sports-v2',uptimeSeconds:Math.round(process.uptime()),memory:{rssMb:Math.round(memory.rss/1048576),heapMb:Math.round(memory.heapUsed/1048576)},cpuSeconds:Math.round((cpu.user+cpu.system)/1e6),tmdb:tmdb?.stats(),stream:streams.stats(),warmer:warmer.stats(),...metrics.snapshot()};
   });
   app.put<{Body:{revision:number;rules:unknown}}>('/api/hub/rules', async request=>{
     const profile = await authenticate(request.headers.authorization);
