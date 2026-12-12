@@ -1,5 +1,5 @@
 {
-  "source": "dae659a5eefdf637fa6456ef2c15dbb9e63114cf",
+  "source": "9e470d35ef0ddca917b6576a4203792950ef719d",
   "dependencies": {
     "studio/package.json": "ed94d929d83659c36407f80fe913db6cd06f17fb50dda2507b8d9397423b662c",
     "studio/pnpm-lock.yaml": "4399536ec0416513226844420a7208c54f3bcbb5352fa1d93e60f184b8b33a22",
@@ -19,7 +19,7 @@
       "parts": [
         "runtime/feed-0.br"
       ],
-      "sha256": "dde2165919e9139b3f3f337b0c1c723e39bcd7d49a303f2fef035a7b63956d7a"
+      "sha256": "7b486ba9ff91ba5ff7519b15f92f167a1e69d24f7c95ba02b7958184a11d0cd5"
     },
     {
       "name": "core",
@@ -27,7 +27,7 @@
       "parts": [
         "runtime/core-0.br"
       ],
-      "sha256": "2677278dc3c67eee8f2ba5a6e2805ad122056c6fb77ed4fcae2fad8c17291a33"
+      "sha256": "d40451502b3ebb8d1a69aa4a88b772f25cb012256a085308e3258da0671e1cc8"
     },
     {
       "name": "server",
@@ -35,7 +35,7 @@
       "parts": [
         "runtime/server-0.br"
       ],
-      "sha256": "347026863b43908949157938ae115ddb92ba0634b4ed56c1fcf18a2a239bd922"
+      "sha256": "bd470e2ac0944fb80b53b7ccb30ffe8b9613a93b678779875a209c78e3923a99"
     },
     {
       "name": "frontend",
@@ -43,7 +43,7 @@
       "parts": [
         "runtime/frontend-0.br"
       ],
-      "sha256": "a249cd847d1dfdb9891d8742e4e0e7ac75993fbd12a74583997de26fd6a8b455"
+      "sha256": "916f421931037ef059a05cf51af83f7259eb9876c1612bf84752b1c5c4e8260a"
     },
     {
       "name": "web",

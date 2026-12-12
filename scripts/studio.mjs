@@ -109,7 +109,11 @@ export async function standalone(databasePath) {
   studio.locals.hasPersonal = uuid => Boolean(uuid && signature(uuid) === selected);
   const aiWhere = {userId_kind:{userId:owner.id,kind:'embedded-translation'}};
   let translator=(await db.hubConnection.findUnique({where:aiWhere}))?.ciphertext;
-  studio.locals.hasTranslation = uuid => studio.locals.hasPersonal(uuid) && translator === signature(uuid) && !!process.env.STUDIO_AI_SUBTITLE_KEY;
+  const provider = studio.locals.translationProvider();
+  // Consent is tied to both the owner and destination. Switching providers
+  // requires an explicit opt-in even if the previous one was enabled.
+  const consent = uuid => signature('ai:' + provider + ':' + uuid);
+  studio.locals.hasTranslation = uuid => Boolean(provider && studio.locals.hasPersonal(uuid) && translator === consent(uuid));
   const disabled='disabled';
   const storeChoice=(target,ciphertext)=>db.hubConnection.upsert({
     where:target,create:{...target.userId_kind,ciphertext},update:{ciphertext}
@@ -126,15 +130,15 @@ export async function standalone(databasePath) {
         await storeChoice(where,disabled);
         selected=disabled;
       }
-      if(translate===true && studio.locals.hasPersonal(uuid) && process.env.STUDIO_AI_SUBTITLE_KEY) {
-        await storeChoice(aiWhere,ciphertext);
-        translator=ciphertext;
-      } else if ((enabled===false || translate===false) && translator===ciphertext) {
-        await db.hubConnection.deleteMany({where:{...aiWhere.userId_kind,ciphertext}});
+      if(translate===true && studio.locals.hasPersonal(uuid) && provider) {
+        await storeChoice(aiWhere,consent(uuid));
+        translator=consent(uuid);
+      } else if ((enabled===false || translate===false) && (translator===consent(uuid) || translator===ciphertext)) {
+        await db.hubConnection.deleteMany({where:{...aiWhere.userId_kind,ciphertext:translator}});
         translator=undefined;
       }
       return {enabled:studio.locals.hasPersonal(uuid),translate:studio.locals.hasTranslation(uuid),
-        aiReady:Boolean(process.env.STUDIO_AI_SUBTITLE_KEY),otherProfile:Boolean(selected && selected!==disabled && selected!==ciphertext)};
+        aiReady:Boolean(provider),aiProvider:provider,otherProfile:Boolean(selected && selected!==disabled && selected!==ciphertext)};
     });
     queue=update.catch(()=>{});
     return update;

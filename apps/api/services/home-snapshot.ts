@@ -45,6 +45,7 @@ export class HomeSnapshots {
   private readonly staged = new TtlCache<HomeSnapshot>(32,24*60*MINUTE);
   private readonly retry = new TtlCache<boolean>(96,MINUTE);
   private readonly visible = new TtlCache<string[]>(96,30*MINUTE);
+  private readonly writes = new Map<string, Promise<void>>();
   private refresh?: Promise<void>;
   private closed = false;
   constructor(private readonly store: SnapshotStore, private readonly metrics: PerformanceMetrics, private readonly now:()=>number=Date.now) {}
@@ -87,7 +88,13 @@ export class HomeSnapshots {
     if(this.closed || !valid(snapshot)) return;
     const key=homeKey(identity,snapshot.generatedAt);
     this.memory.set(key,snapshot);
-    await this.store.write(key,snapshot,homePolicy(identity.catalog).maxAge).catch(()=>this.metrics.increment('home.disk_error'));
+    // Keep the newest write last even when refresh overlaps a first visit.
+    const pending = (this.writes.get(key) ?? Promise.resolve())
+      .then(() => this.store.write(key, snapshot, homePolicy(identity.catalog).maxAge))
+      .catch(() => this.metrics.increment('home.disk_error'));
+    this.writes.set(key, pending);
+    await pending;
+    if (this.writes.get(key) === pending) this.writes.delete(key);
   }
   take(identity: HomeIdentity) {
     const key=homeKey(identity,this.now());
@@ -115,5 +122,5 @@ export class HomeSnapshots {
     }).finally(()=>{this.refresh=undefined;});
     return true;
   }
-  async close() { this.closed=true; await this.refresh; }
+  async close() { this.closed=true; await this.refresh; await Promise.all(this.writes.values()); }
 }

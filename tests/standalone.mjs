@@ -23,10 +23,15 @@ test('standalone Studio protects the owner, saves a config and keeps the new fee
   await writeFile(old, 'untouched');
   const password = randomBytes(16).toString('hex');
   const counts = { fast: 0, slow: 0, subs: 0 };
+  let holdManifest = false, delayedManifests = 0;
   const gate = Promise.withResolvers();
   const mock = httpServer(async (req, res) => {
     const name = req.url.split('/')[1];
     const json = data => res.writeHead(200, {'Content-Type':'application/json'}).end(JSON.stringify(data));
+    if (holdManifest && name === 'slow' && req.url.endsWith('/manifest.json')) {
+      delayedManifests++;
+      await Promise.race([gate.promise, wait(1500)]);
+    }
     if (req.url.endsWith('/manifest.json')) return json({
       id:'test.'+name, name, version:'1.0.0', catalogs:[], types:['movie','series'],
       resources:[name==='subs'?'subtitles':'stream']
@@ -46,6 +51,7 @@ test('standalone Studio protects the owner, saves a config and keeps the new fee
   const mockUrl='http://127.0.0.1:'+mock.address().port;
   t.after(()=>{gate.resolve();mock.closeAllConnections();mock.close();});
   const env = {
+    MANIFEST_CACHE_TTL: '1',
     TORRENTIO_URL: mockUrl,
     ...process.env,
     HOST: '127.0.0.1',
@@ -58,6 +64,8 @@ test('standalone Studio protects the owner, saves a config and keeps the new fee
     STUDIO_ADMIN_AUTH: 'admin:' + password,
     DATABASE_URL: 'file:' + old,
     STUDIO_AI_SUBTITLE_KEY: '',
+    STUDIO_AI_SUBTITLE_PROVIDER: 'gemini',
+    STUDIO_GEMINI_API_KEY: 'fixture-only',
     STUDIO_FEED_DATABASE_URL: 'file:' + join(dir, 'fresh.db'),
     DEMO_MODE: 'true',
     TMDB_API_KEY: '',
@@ -141,7 +149,7 @@ test('standalone Studio protects the owner, saves a config and keeps the new fee
   }
   await start();
   assert.equal((await call('/')).headers.get('location'), '/stremio/configure');
-  assert.equal((await (await call('/health')).json()).build,'studio-personal-v3');
+  assert.equal((await (await call('/health')).json()).build,'studio-fast-v4');
   assert.equal((await call('/manifest.json')).headers.get('location'),'/stremio/manifest.json');
   assert.ok(!(await session()).ok);
   assert.equal(
@@ -304,10 +312,15 @@ test('standalone Studio protects the owner, saves a config and keeps the new fee
   const choose=(enabled,origin=base)=>call('/api/v1/linked-accounts/personal','POST',{enabled},{...headers,origin});
   assert.equal((await choose(true,'https://other.invalid')).status,403);
   assert.equal((await (await choose()).json()).data.enabled,true);
+  const translation = async translate => (await (await call('/api/v1/linked-accounts/personal','POST',{translate},headers)).json()).data;
+  assert.equal((await translation()).aiProvider,'Gemini');
+  assert.equal((await translation()).translate,false);
+  assert.equal((await translation(true)).translate,true);
   const openProfile=()=>call('/api/v1/linked-accounts/personal','POST',{initialise:true},headers);
   assert.equal((await choose(false)).status,200);
   assert.equal((await (await openProfile()).json()).data.enabled,false);
   assert.equal((await (await call(root+'/manifest.json')).json()).catalogs.length,0);
+  assert.equal((await translation()).translate,false);
   const savedProfile=await call('/api/v1/profiles','POST',{uuid,password:'Test-1!'+password,label:'Studio owner'});
   assert.ok(savedProfile.ok);
   const profileId=(await savedProfile.json()).data.profile.id;
@@ -385,6 +398,8 @@ test('standalone Studio protects the owner, saves a config and keeps the new fee
   const subs=await (await call(access+'/batch/uhd/subtitles/movie/test-1.json')).json();
   assert.deepEqual(subs.subtitles.map(s=>s.lang),['vie','eng'],JSON.stringify({counts,subs}));
   assert.equal(counts.subs,2);
+  await wait(2300); // expire the manifest and its stale replay window
+  holdManifest = true;
   const lookupStart=performance.now();
   const pages=groups.map(async b=>{
     const result=await call(access+'/batch/'+b+'/stream/movie/test-1.json');
@@ -393,8 +408,13 @@ test('standalone Studio protects the owner, saves a config and keeps the new fee
   });
   const first=await pages[2];
   assert.equal(first[0]?.url,'https://example.org/1080p.mkv',JSON.stringify({counts,first}));
-  assert.equal(counts.slow,1);
-  t.diagnostic('First FHD returned while slow provider blocked after '+Math.round(performance.now()-lookupStart)+' ms');
+  t.diagnostic('First FHD from a cold cache with slow manifest after '+Math.round(performance.now()-lookupStart)+' ms');
+  assert.equal(delayedManifests,1);
+  assert.equal(counts.slow,0);
+  const tracks = await (await call(access+'/batch/uhd/subtitles/series/test%3A1%3A1.json')).json();
+  assert.deepEqual(tracks.subtitles.map(s=>s.lang),['vie','eng']);
+  assert.equal(counts.slow,0, 'subtitle lookup should finish before the stalled manifest');
+  holdManifest = false;
   gate.resolve();
   const all=(await Promise.all(pages)).flat();
   assert.deepEqual(all.map(item=>item.url),['https://example.org/2160p.mkv','https://example.org/1080p.mkv','https://example.org/720p.mkv']);

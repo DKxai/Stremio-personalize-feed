@@ -6,10 +6,11 @@ Object.assign(process.env, {
   BASE_URL: 'http://localhost:7000',
   SECRET_KEY: '0'.repeat(64),
   LOG_LEVEL: 'error',
+  STUDIO_AI_SUBTITLE_PROVIDER: 'openai',
   STUDIO_AI_SUBTITLE_KEY: 'dummy-test-key',
   STUDIO_AI_SUBTITLE_HOSTS: 'subs.example',
 });
-const { offerTranslation, translationHandler } =
+const { offerTranslation, translationHandler, translationProvider } =
   await import('../studio/packages/server/dist/routes/stremio/translation.js');
 const { planStremioCollection } =
   await import('../studio/packages/core/dist/linked-accounts/platforms/stremio.js');
@@ -77,7 +78,9 @@ test('AI is lazy, coalesces requests, preserves timestamps and fails closed on m
     return data.subtitles;
   }
   assert.equal(list().length, 0);
-  assert.equal(list(en, vi).length, 2);
+  assert.equal(list(vi).length, 1);
+  assert.equal(list(vi, en)[0], vi);
+  assert.match(list(vi, en)[1].name, /AI/);
   assert.equal(list({ ...en, url: 'https://evil.example/s.srt' }).length, 1);
   let calls = 0,
     bad = false;
@@ -85,7 +88,9 @@ test('AI is lazy, coalesces requests, preserves timestamps and fails closed on m
     calls++;
     assert.equal(opts.redirect, 'error');
     if (url.startsWith('https://subs.example/'))
-      return new Response('1\n00:00:01,020 --> 00:00:03,040\nHello!\n');
+      return new Response(
+        '1\n00:00:01,020 --> 00:00:03,040\nHello!' + (bad ? '?' : '') + '\n'
+      );
     assert.equal(url, 'https://api.openai.com/v1/chat/completions');
     assert(!opts.body.includes('private'));
     assert.equal(JSON.parse(opts.body).store, false);
@@ -98,30 +103,6 @@ test('AI is lazy, coalesces requests, preserves timestamps and fails closed on m
   assert.equal(calls, 0);
   assert.equal(ai.lang, 'vie');
   assert(!ai.url.includes('private'));
-  async function read(track, authorised = true) {
-    const res = {
-      code: 200,
-      set() {
-        return this;
-      },
-      status(c) {
-        this.code = c;
-        return this;
-      },
-      send(v) {
-        this.value = v;
-      },
-      end() {},
-    };
-    await translationHandler(
-      {
-        app: { locals: { hasTranslation: () => authorised } },
-        params: { ticket: track.url.split('/').at(-1).split('.')[0] },
-      },
-      res
-    );
-    return res;
-  }
   assert.equal((await read(ai, false)).code, 404);
   const [r1, r2] = await Promise.all([read(ai), read(ai)]);
   assert.equal(calls, 2);
@@ -129,4 +110,121 @@ test('AI is lazy, coalesces requests, preserves timestamps and fails closed on m
   assert.match(r1.value, /00:00:01,020 --> 00:00:03,040\nXin chào!/);
   bad = true;
   assert.equal((await read(list({ ...en, url: en.url + '2' })[0])).code, 502);
+});
+
+async function read(track, authorised = true) {
+  const res = {
+    code: 200,
+    set() {
+      return this;
+    },
+    status(c) {
+      this.code = c;
+      return this;
+    },
+    send(v) {
+      this.value = v;
+    },
+    end() {},
+  };
+  await translationHandler(
+    {
+      app: { locals: { hasTranslation: () => authorised } },
+      params: { ticket: track.url.split('/').at(-1).split('.')[0] },
+    },
+    res
+  );
+  return res;
+}
+
+test('Gemini only receives dialogue, keeps VTT cue times across concurrent batches and reuses signed URL rotations', async (t) => {
+  process.env.STUDIO_AI_SUBTITLE_PROVIDER = 'gemini';
+  process.env.STUDIO_GEMINI_API_KEY = 'fake-key';
+  const vtt =
+    'WEBVTT\n\n' +
+    Array.from({ length: 121 }, (_, n) => {
+      const stamp = [Math.floor(n / 60), n % 60]
+        .map((s) => String(s).padStart(2, '0'))
+        .join(':');
+      return (
+        '00:' + stamp + '.015 --> 00:' + stamp + '.974 align:start\nLine ' + n
+      );
+    }).join('\n\n');
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async (url, opts) => {
+    if (url.includes('subs.example/broken'))
+      return new Response(null, { status: 503 });
+    if (url.includes('subs.example')) return new Response(vtt);
+    calls++;
+    assert.match(url, /^https:\/\/generativelanguage.googleapis.com\//);
+    assert.equal(opts.headers['x-goog-api-key'], 'fake-key');
+    assert.doesNotMatch(opts.body, /subs.example|private|-->|fake-key/);
+    const { lines } = JSON.parse(
+      JSON.parse(opts.body).contents[0].parts[0].text
+    );
+    if (lines[0].id === 0) await new Promise((r) => setTimeout(r, 20));
+    const text = JSON.stringify({
+      lines: lines.map(({ id }) => ({ id, text: 'Câu ' + id })),
+    });
+    return Response.json({ candidates: [{ content: { parts: [{ text }] } }] });
+  });
+  const offer = (suffix) => {
+    const data = {
+      subtitles: ['broken', 'good'].map((id) => ({
+        id,
+        lang: 'eng',
+        url: 'https://subs.example/' + id + '?private=' + suffix,
+      })),
+    };
+    offerTranslation(data, 'viewer', 'https://test.example');
+    return data.subtitles[0];
+  };
+  const first = await read(offer(1));
+  assert.equal(first.code, 200);
+  assert.equal(first.value.split('-->').length, 122);
+  assert.match(first.value, /00:00:00,015 --> 00:00:00,974\nCâu 0/);
+  assert.match(first.value, /00:02:00,015 --> 00:02:00,974\nCâu 120/);
+  assert.equal((await read(offer(2))).value, first.value);
+  assert.equal(calls, 2);
+});
+
+test('Azure handles ASS, enforces quota errors without switching to a paid API, and never auto-selects OpenAI', async (t) => {
+  delete process.env.STUDIO_AI_SUBTITLE_PROVIDER;
+  delete process.env.STUDIO_GEMINI_API_KEY;
+  delete process.env.STUDIO_AZURE_TRANSLATOR_KEY;
+  assert.equal(translationProvider(), undefined);
+  process.env.STUDIO_AZURE_TRANSLATOR_KEY = 'fake-azure';
+  process.env.STUDIO_AZURE_TRANSLATOR_REGION = 'eastasia';
+  let quota = false;
+  t.mock.method(globalThis, 'fetch', async (url, opts) => {
+    if (url.includes('subs.example'))
+      return new Response(
+        'Dialogue: 0,0:00:04.56,0:00:06.78,Default,,0,0,0,,' +
+          (quota ? 'Bye' : 'Hello')
+      );
+    assert.match(
+      url,
+      /^https:\/\/api.cognitive.microsofttranslator.com\/translate\?.*to=vi/
+    );
+    assert.equal(opts.headers['Ocp-Apim-Subscription-Key'], 'fake-azure');
+    assert.equal(opts.headers['Ocp-Apim-Subscription-Region'], 'eastasia');
+    if (quota) return new Response(null, { status: 429 });
+    assert.deepEqual(JSON.parse(opts.body), [{ Text: 'Hello' }]);
+    return Response.json([{ translations: [{ text: 'Xin chào' }] }]);
+  });
+  function track(id) {
+    const data = {
+      subtitles: [
+        { id, lang: 'eng', url: 'https://subs.example/' + id + '.ass' },
+      ],
+    };
+    offerTranslation(data, 'owner', 'https://test.example');
+    return data.subtitles[0];
+  }
+  assert.match(
+    (await read(track('one'))).value,
+    /00:00:04,560 --> 00:00:06,780\nXin chào/
+  );
+  quota = true;
+  assert.equal((await read(track('two'))).code, 429);
 });

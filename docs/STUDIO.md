@@ -17,15 +17,19 @@ Studio là bản tự vận hành dựa trên mã nguồn AIOStreams 2.39.0. M�
 
 ## Chạy trên Botkeep
 
-Xem [hướng dẫn triển khai Botkeep](../README.md). Đối với Docker hoặc bản native, dùng [checkout mã nguồn đầy đủ](https://github.com/DKxai/Stremio-personalize-feed/blob/dae659a5eefdf637fa6456ef2c15dbb9e63114cf/docs/STUDIO.md).
+Xem [hướng dẫn triển khai Botkeep](../README.md). Đối với Docker hoặc bản native, dùng [checkout mã nguồn đầy đủ](https://github.com/DKxai/Stremio-personalize-feed/blob/9e470d35ef0ddca917b6576a4203792950ef719d/docs/STUDIO.md).
 
 ## Cài vào Stremio
 
 1. Đăng nhập quản trị tại `/stremio/configure`. Chọn sở thích và khu vực trong **Dành cho bạn**. Lưu cấu hình TorBox, add-on và thứ tự chất lượng trong Studio.
 2. Mở **Stremio** hoặc **Catalogs** trong Studio. Khi có một cấu hình duy nhất, Studio tự gắn catalog khi quản trị viên tạo, mở hoặc lưu hồ sơ. Nếu hồ sơ đã được lưu vào tài khoản quản trị, Studio có thể khôi phục ngay lúc khởi động. Khi có nhiều hồ sơ, chọn **Dùng hồ sơ này cho catalog cá nhân** trên hồ sơ riêng. Mỗi lần chỉ một hồ sơ có quyền đọc thư viện. Lựa chọn tắt được giữ sau khi khởi động lại.
-3. Kiểm tra dòng **Đã xác minh … catalog trong manifest Studio** rồi chọn **Đồng bộ Stremio** trên đúng tài khoản, hoặc cài lại add-on Studio một lần nếu chưa liên kết. Không cần cài thêm Personal Feed. Nếu đã cài riêng trước đây, sau khi kiểm tra các dòng mới hãy gỡ bản riêng để tránh trùng trên Home. Giữ kín URL cài đặt. Trường `build` tại `/health` của bản này là `studio-personal-v3`.
+3. Kiểm tra dòng **Đã xác minh … catalog trong manifest Studio** rồi chọn **Đồng bộ Stremio** trên đúng tài khoản, hoặc cài lại add-on Studio một lần nếu chưa liên kết. Không cần cài thêm Personal Feed. Nếu đã cài riêng trước đây, sau khi kiểm tra các dòng mới hãy gỡ bản riêng để tránh trùng trên Home. Giữ kín URL cài đặt. Trường `build` tại `/health` của bản này là `studio-fast-v4`.
 4. Dùng **Tự đồng bộ Studio khi lưu** nếu muốn cập nhật manifest trên tài khoản cho phép tự đồng bộ. Mỗi lần chuyển hồ sơ cá nhân, thêm hoặc đổi tên nguồn thể thao, hãy đồng bộ lại để danh sách bộ lọc của Stremio phản ánh thay đổi. Nội dung catalog và các luồng thay đổi ở lần tải tiếp theo.
 5. **Phim chiếu rạp** dùng TMDB và khu vực đã chọn để tìm phim phát hành tại rạp trong 6 tuần qua, kể cả tái chiếu. Đây là thông tin phát hành.
+
+## Tốc độ Home
+
+Studio chuẩn bị trước hàng đầu của chủ hồ sơ sau khi khởi động. Các hàng gợi ý thông thường dùng lịch sử đã có sẵn khi việc tra cứu thêm kéo dài quá 60 ms. Những phim đã xem, đã ẩn và đã lưu vẫn được lọc theo ID. Hàng dựa trên phim cụ thể vẫn đợi dữ liệu liên quan. Website tải áp phích song song với tùy chọn hồ sơ, lưu tám danh sách đầu trong 30 giây và xóa bộ nhớ này khi thay đổi sở thích.
 
 ## Xem nguồn sớm
 
@@ -37,9 +41,21 @@ Mỗi mục chỉ trả được một danh sách. Studio tách nhóm 4K, FHD, H
 
 Bật SubDL và SubSource trong Addons, điền khóa của từng dịch vụ và chọn tiếng Việt, tiếng Anh. Nên thêm OpenSubtitles làm dự phòng. Studio thử lại một lần khi nguồn trả null hoặc gặp một số lỗi tạm thời, bỏ bản trùng URL và giữ kết quả tốt từ các nguồn khác.
 
-Dịch tiếng Việt là tùy chọn có phí, mặc định tắt. Đặt `STUDIO_AI_SUBTITLE_KEY` trên máy chủ, khởi động lại, sau đó chọn **Stremio → Bật dịch AI** ở hồ sơ cá nhân. Có thể đổi `STUDIO_AI_SUBTITLE_MODEL` (mặc định `gpt-4.1-mini`). Chỉ cho phép máy chủ phụ đề HTTPS tin cậy qua `STUDIO_AI_SUBTITLE_HOSTS`, mặc định `subdl.strem.top,subsource.strem.top,opensubtitles.stremio.homes`. Danh sách thay thế gồm tên máy chủ cách nhau bằng dấu phẩy. Không theo chuyển hướng.
+### Dịch AI sang tiếng Việt
 
-Nếu thiếu bản Việt, Studio ưu tiên dịch bản Anh sẵn có. Khi trình phát yêu cầu bản AI, kể cả tự chọn, Studio gửi lời thoại và số thứ tự cho OpenAI. Studio giữ mốc thời gian gốc, hỗ trợ SRT, WebVTT và ASS dạng văn bản. Không nhận dạng âm thanh. Bản dịch có thể sai hoặc mất vài phút. Nếu trình phát hết thời gian chờ, chọn lại sau. Bộ nhớ đệm giữ kết quả tối đa một giờ. Mỗi tiến trình cho phép 2 tác vụ đồng thời, tối đa 5 lượt bắt đầu mỗi ngày UTC, bộ đếm đặt lại khi khởi động lại. Đặt ngân sách riêng tại nhà cung cấp.
+Chọn **một** trong hai dịch vụ dưới đây. Đặt biến ở máy chủ Botkeep và giữ kín khóa. Dùng đúng gói miễn phí vì Studio không thể đọc trạng thái thanh toán của tài khoản.
+
+| Dịch vụ | Biến cần đặt | Lưu ý |
+| --- | --- | --- |
+| [Azure Translator F0](https://azure.microsoft.com/pricing/details/translator/) | `STUDIO_AZURE_TRANSLATOR_KEY`, thêm `STUDIO_AZURE_TRANSLATOR_REGION` nếu tài nguyên yêu cầu | Dịch máy chuyên dụng. F0 có 2 triệu ký tự miễn phí mỗi tháng. |
+| [Gemini 3.1 Flash-Lite](https://ai.google.dev/gemini-api/docs/models/gemini-3.1-flash-lite) | `STUDIO_GEMINI_API_KEY` từ [Google AI Studio](https://aistudio.google.com/apikey) | Chọn dự án Free Tier chưa liên kết thanh toán. Có ngữ cảnh giữa các nhóm câu. Google có thể sử dụng dữ liệu gửi lên dịch vụ miễn phí để cải thiện sản phẩm. |
+
+1. Nếu đặt cả hai khóa, Studio ưu tiên Azure. Dùng `STUDIO_AI_SUBTITLE_PROVIDER=gemini` hoặc `azure` để chọn cụ thể. Studio dừng khi hết hạn mức. OpenAI chỉ hoạt động khi đặt rõ `STUDIO_AI_SUBTITLE_PROVIDER=openai` và `STUDIO_AI_SUBTITLE_KEY`, có thể mất phí.
+2. Khởi động lại. Mở đúng hồ sơ quản trị trong **Stremio → Quản lý hồ sơ và phụ đề AI**. Kiểm tra dịch vụ rồi chọn **Bật dịch AI**. Khi nâng cấp từ v3 hoặc đổi dịch vụ cần bật lại.
+3. Trong phim hoặc tập, chọn **Tiếng Việt · AI**. Trình phát có thể tự chọn. Bản Việt gốc vẫn được ưu tiên. Khi trình phát yêu cầu bản AI, Studio tải phụ đề văn bản, ưu tiên tiếng Anh và thử tối đa ba bản nếu tệp lỗi. Chỉ lời thoại và số thứ tự cần thiết cho dịch được gửi cho dịch vụ. Mốc giờ do Studio ghép lại từ chính tệp nguồn.
+4. Dùng SRT, WebVTT hoặc ASS. Không tạo lời từ âm thanh hay tự sửa bản phụ đề lệch phiên bản phim. Nếu trình phát hết thời gian chờ, chọn lại sau. Studio dùng lại kết quả trong RAM tối đa một giờ và giới hạn hai tác vụ đồng thời, năm bản dịch mới mỗi ngày UTC cho mỗi tiến trình. Khởi động lại sẽ đặt lại bộ đếm. Hạn mức nhà cung cấp vẫn áp dụng.
+
+Danh sách máy chủ tải phụ đề mặc định là `subdl.strem.top,subsource.strem.top,opensubtitles.stremio.homes`. Chỉ thêm tên miền HTTPS tin cậy khi thay thế danh sách bằng `STUDIO_AI_SUBTITLE_HOSTS`. Studio không đi theo chuyển hướng.
 
 ## Live & Replay
 
