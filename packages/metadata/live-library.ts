@@ -274,6 +274,7 @@ export class LiveLibrary implements LibrarySource {
 
   async candidates(profile: Profile, type: MediaType, catalog: CatalogId, filters: Pick<CatalogQuery, 'genre'> = {}, round = 0, sliceOffset?: number): Promise<CandidateBatch> {
     const prefs = feedPreferences(profile);
+    if (catalog === 'cinema' && type !== 'movie') return {titles:[],revision:'cinema',source:'tmdb'};
     const pool = catalog === 'because' || catalog === 'top' ? 'recommended' : catalog;
     const usesOrigins = pool === 'recommended' || pool === 'gems';
     const usesLanguages = pool === 'recommended';
@@ -281,7 +282,7 @@ export class LiveLibrary implements LibrarySource {
     const usesPlatforms = catalog === 'trending' || catalog === 'recent' || catalog.startsWith('new');
     const usesGenres = ['recommended', 'because', 'genres', 'top', 'gems'].includes(catalog) && !filters.genre;
     const key = SNAPSHOT_PREFIX + JSON.stringify([
-      type, pool, round, prefs.region, usesPlatforms ? [...prefs.platforms].sort() : [],
+      type, pool, round, prefs.region, ...(catalog==='cinema'?[dateOnly(vietnamDate(this.now()))]:[]), usesPlatforms ? [...prefs.platforms].sort() : [],
       usesGenres ? [...profile.genres].sort() : [], filters.genre,
       usesOrigins ? origins : [], usesLanguages ? [...prefs.preferredLanguages].sort() : [],
       ...(sliceOffset===undefined?[]:['slice',sliceOffset]),
@@ -341,6 +342,13 @@ export class LiveLibrary implements LibrarySource {
     if (type === 'series') common.without_genres = '10763,10767,10764';
     common[type === 'movie' ? 'primary_release_date.lte' : 'first_air_date.lte'] = today;
     common[type === 'movie' ? 'primary_release_date.gte' : 'first_air_date.gte'] = daysAgo(3 * 365, this.now());
+    // TMDB's regional release date is different from the global premiere.
+    if (catalog === 'cinema') {
+      delete common['primary_release_date.lte'];
+      delete common['primary_release_date.gte'];
+      Object.assign(common,{region:prefs.region,with_release_type:'3|2',
+        'release_date.gte':daysAgo(41,vietnamDate(now)), 'release_date.lte':today});
+    }
     if (platformRow && catalog !== 'trending') {
       const providers = await this.client.get(`watch/providers/${media}`, { watch_region: prefs.region }, 86_400_000);
       const ids = (providers.results || []).filter((p: any) => typeof p.provider_name === 'string' && platformPriority([p.provider_name], prefs.platforms) >= 0).map((p: any) => p.provider_id);
@@ -442,6 +450,14 @@ export class LiveLibrary implements LibrarySource {
         : Array.from({ length: 20 }, (_, index) => pages.map(page => page.results?.[index])).flat();
       allIds.push(...new Set<number>(rows.filter(row => row && row.adult !== true && Number.isInteger(row.id)).map(row => row.id)));
     }
+    const screenings=new Map<number,string>();
+    if (catalog==='cinema') {
+      for(const result of pages) for(const row of result?.results ?? []) {
+        if (row && !row.adult && inReleaseWindow(row.release_date,0,41,vietnamDate(now))) screenings.set(row.id,row.release_date);
+      }
+      // Exclude unconfirmed, future or out-of-window results before detail requests.
+      for(let i=allIds.length-1;i>=0;i--) if(!screenings.has(allIds[i]!)) allIds.splice(i,1);
+    }
     const start = sliceOffset ?? 0;
     let size = allIds.length;
     if (sliceOffset !== undefined) size = catalog === 'recommended' ? 12 : 20;
@@ -451,7 +467,7 @@ export class LiveLibrary implements LibrarySource {
     const end = start + ids.length;
     const nextOffset = (round < 0 || sliceOffset !== undefined) && end < allIds.length ? end : undefined;
     if (nextOffset !== undefined) more = true;
-    const titles = await this.details(ids, type, prefs.region, catalog === 'anime-upcoming');
+    const titles = await this.details(ids, type, prefs.region, catalog === 'anime-upcoming' || catalog === 'cinema');
     const filtered = titles.filter(t => !window || inReleaseWindow(catalog === 'recent' ? latestRelease(t, vietnamDate(now)) : t.releaseDate, ...window, vietnamDate(now)))
       .filter(t => matchesAiring(t, catalog, now))
       .filter(t => !language || ((language.codes as readonly string[]).includes(t.originalLanguage ?? '') && (language.id !== 'ja' || !t.isAnime)))
@@ -464,7 +480,8 @@ export class LiveLibrary implements LibrarySource {
       .filter(t => !filters.genre || t.genres.includes(filters.genre));
     return {
       more, nextOffset, sourceOrder: round < 0 || sliceOffset !== undefined ? createHash('sha256').update(allIds.join(',')).digest('hex') : undefined,
-      titles: filtered.map(t => catalog === 'trending' ? { ...t, weeklyTrend: 1 - ids.indexOf(t.tmdbId!) / Math.max(1, ids.length) } : t),
+      titles: filtered.map(t => catalog==='cinema' ? {...t,releaseDate:screenings.get(t.tmdbId!),
+        activityNote:'Khởi chiếu tại '+prefs.region+' · '+screenings.get(t.tmdbId!)} : catalog === 'trending' ? { ...t, weeklyTrend: 1 - ids.indexOf(t.tmdbId!) / Math.max(1, ids.length) } : t),
       revision: `${today}:${Math.floor(this.now().getTime() / 1_800_000)}`, source: 'tmdb',
     };
   }

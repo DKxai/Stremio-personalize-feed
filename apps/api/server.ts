@@ -18,7 +18,8 @@ import { PerformanceMetrics, withPriority } from '../../packages/shared/performa
 import { StreamRouter, defaults, parseRules } from './services/sources.js';
 import { EpisodePrefetch } from './services/episodes.js';
 import { Connections, type Kind } from './services/connections.js';
-import { Sports, sportGroups } from './services/sports.js';
+import { sportsEditor, publicSportsFetch, type webSports } from './services/sports-web.js';
+import { SportsPool, sportGroups } from './services/sports.js';
 import { createCinemetaProvider, type MetadataProvider } from '../../packages/metadata/cinemeta.js';
 import { createManifest } from '../addon/manifest.js';
 import { createAddon } from '../addon/addon.js';
@@ -55,7 +56,7 @@ function sameSecret(actual: string, expected: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-export async function buildServer(db: PrismaClient, config: Config, providedMetadata?: MetadataProvider, libraryOverride?: LibrarySource) {
+export async function buildServer(db: PrismaClient, config: Config, providedMetadata?: MetadataProvider, libraryOverride?: LibrarySource, ownerToken?:string) {
   // URL paths contain Stremio capability tokens. Do not log requests, URLs, or bodies.
   const app = Fastify({
     logger: config.logLevel === 'silent' ? false : { level: config.logLevel },
@@ -82,40 +83,58 @@ export async function buildServer(db: PrismaClient, config: Config, providedMeta
     return new StreamRouter(config.sources ?? [],local,config.streamTimeoutMs,fetch,metrics,config.studio);
   };
   let streams = router();
-  let sports = config.sportsManifest ? new Sports(config.sportsManifest,config.sportsOrigins) : undefined;
+  let custom:ReturnType<typeof webSports>|undefined;
+  const makeSports=(primary?:string)=>{
+    const main=custom?.primaryEnabled===false ? undefined : primary;
+    const extra=custom?.sources??config.sportsSources;
+    return main || extra?.length ? new SportsPool(main,custom?.origins??config.sportsOrigins,extra,
+      config.studio ? publicSportsFetch : fetch) : undefined;
+  };
+  let sports=makeSports(config.sportsManifest);
   const frameSource = config.streamConfigure ? new URL(config.streamConfigure).origin : '';
   const connections = new Connections(db,frameSource,links=>{
     const sportLink = links.sports ?? config.sportsManifest;
-    sports = sportLink ? new Sports(sportLink,config.sportsOrigins) : undefined;
+    sports = makeSports(sportLink);
     streams = router(config.studio ? links.studio : links.aio);
   });
+  // Replace the old stream cache on save. Already running lookups finish on their old router.
+  if(config.studio)config.invalidateStudio=()=>{streams=router(connections.links.studio);};
   const settings = async (userId:string) => {
     const row = await db.hubSettings.findUnique({where:{userId}});
     return { revision:row?.revision ?? 0, rules:row ? parseRules(JSON.parse(row.rules)) : {...defaults,dedupe:Boolean(config.sources?.length)} };
   };
-  const channels = config.channels ?? [];
-  const channelById = new Map(channels.map(channel => [channel.id, channel]));
+  let channels = config.channels ?? [];
+  let channelById = new Map(channels.map(channel => [channel.id, channel]));
+  if(config.studio && ownerToken && config.hubProfileId) {
+    await connections.load(config.hubProfileId,ownerToken);
+    config.editSports=await sportsEditor(db,config,ownerToken,value=>{
+      custom=value;
+      channels=value.channels;
+      channelById=new Map(channels.map(channel=>[channel.id,channel]));
+      sports=makeSports(connections.links.sports??config.sportsManifest);
+    });
+  }
   const ownsHub = (profile: Profile) => Boolean(config.hubProfileId && profile.id === config.hubProfileId);
   const configuredManifest = (profile: Profile) => {
     const manifest = createManifest(true, profile);
     if (!ownsHub(profile)) return manifest;
     const resources = manifest.resources;
     const catalogs = manifest.catalogs as unknown as Array<Record<string, unknown>>;
-    if (streams.enabled) resources.push({ name: 'stream', types: ['movie', 'series'], idPrefixes: ['tt'] });
-    if (channels.length || sports) {
+    if (streams.enabled || config.studio) resources.push({ name: 'stream', types: ['movie', 'series'], idPrefixes: ['tt'] });
+    if (channels.length || sports || config.studio) {
       (manifest.types as string[]).push('tv');
       for (const name of ['meta', 'stream']) {
         const resource = resources.find(r => typeof r !== 'string' && r.name === name);
         if (resource && typeof resource !== 'string') { resource.types.push('tv'); resource.idPrefixes.push('pf-tv-'); }
         else resources.push({ name, types: ['tv'], idPrefixes: ['pf-tv-'] });
       }
-      if (sports) {
+      if (sports || config.studio) {
         for (const [id,name] of [['pf-sports-now','Thể thao · Đang trực tiếp'],['pf-sports-replay','Thể thao · Xem lại']]) {
           catalogs.push({type:'tv',id,name,extra:[{name:'genre',options:sportGroups,isRequired:false},{name:'skip',isRequired:false}]});
         }
       }
-      for (const [group, name] of [['f1', 'F1 · Kênh truyền hình'], ['live', 'Kênh truyền hình']]) {
-        if (channels.some(channel => channel.group === group)) catalogs.push({ type: 'tv', id: 'pf-' + group, name, extra: [{ name: 'skip', isRequired: false }] });
+      for (const [group, name] of [['f1', 'F1 · Kênh truyền hình'], ['football', 'Bóng đá · Kênh truyền hình'], ['live', 'Thể thao · Kênh khác']]) {
+        if (config.studio || channels.some(channel => channel.group === group)) catalogs.push({ type: 'tv', id: 'pf-' + group, name, extra: [{ name: 'skip', isRequired: false }] });
       }
     }
     return manifest;
@@ -165,7 +184,7 @@ export async function buildServer(db: PrismaClient, config: Config, providedMeta
 
   app.get('/health', async () => {
     await db.$queryRaw`SELECT 1`;
-    return { status: 'ok', version: '0.7.0', studio:Boolean(config.studio), build: 'personal-hub-sports-v2', metadata: library.mode, feedReady: library.mode === 'tmdb', storage: config.storageMode };
+    return { status: 'ok', version: '0.7.0', studio:Boolean(config.studio), build: 'personal-hub-sports-v2', sportsEditor:Boolean(config.editSports), metadata: library.mode, feedReady: library.mode === 'tmdb', storage: config.storageMode };
   });
   app.get('/', async (_request, reply) => reply.redirect('/configure'));
   app.get('/configure', async (_request, reply) => reply.type('text/html').send(configureHtml));
@@ -290,15 +309,16 @@ export async function buildServer(db: PrismaClient, config: Config, providedMeta
   const catalogHandler = async (params: CatalogParams) => {
     const profile = await fromPath(params.token);
     const source=sports;
-    if (source && ownsHub(profile) && params.type==='tv' && ['pf-sports-now','pf-sports-replay'].includes(params.id)) {
+    if ((source || config.studio) && ownsHub(profile) && params.type==='tv' && ['pf-sports-now','pf-sports-replay'].includes(params.id)) {
       const query = parseCatalogQuery(params.extra);
       if (query.search || (query.genre && !sportGroups.includes(query.genre))) throw httpError(400,'Invalid sport');
+      if (!source) return {metas:[],cacheMaxAge:0};
       const events = await source.events(params.id==='pf-sports-replay');
       return {metas:events.filter(e=>!query.genre || e.group===query.genre).slice(query.skip,query.skip+30).map(e=>source.preview(e)),cacheMaxAge:0};
     }
-    if (ownsHub(profile) && params.type === 'tv' && ['pf-f1','pf-live'].includes(params.id) && channels.length) {
+    if (ownsHub(profile) && params.type === 'tv' && ['pf-f1','pf-football','pf-live'].includes(params.id) && (channels.length || config.studio)) {
       const query = parseCatalogQuery(params.extra);
-      return { metas: channels.filter(channel => 'pf-' + channel.group === params.id).slice(query.skip, query.skip + 30).map(({id,name,poster}) => ({ id,name,poster,type:'tv' })), cacheMaxAge: 60 };
+      return { metas: channels.filter(channel => 'pf-' + channel.group === params.id).slice(query.skip, query.skip + 30).map(({id,name,poster}) => ({ id,name,poster,type:'tv' })), cacheMaxAge: 0 };
     }
     if ((params.type !== 'movie' && params.type !== 'series') || !params.id.startsWith('pf-') || (params.id !== 'pf-search' && !isCatalogId(params.id.slice(3)))) throw httpError(404, 'Catalog not found');
     const query = parseCatalogQuery(params.extra);
@@ -360,7 +380,9 @@ export async function buildServer(db: PrismaClient, config: Config, providedMeta
     if (type === 'tv') {
       const channel = channelById.get(id);
       if (!channel && sports) return {streams:await sports.play(id),cacheMaxAge:0};
-      return { streams: channel ? [{ name: channel.name, url: channel.url }] : [] };
+      return { streams: channel ? [channel.url,...(channel.backups??[])].map((url,i)=>({
+        name:[channel.name,channel.labels?.[i] || (i?'Dự phòng '+i:'')].filter(Boolean).join(' · '),url
+      })) : [],cacheMaxAge:0 };
     }
     if (type!=='movie' && type!=='series') return {streams:[]};
     const rules = (await settings(profile.id)).rules;
@@ -376,13 +398,13 @@ export async function buildServer(db: PrismaClient, config: Config, providedMeta
     const profile = await fromPath(request.params.token);
     const { type, id } = request.params;
     const source = sports;
-    if (source && ownsHub(profile) && type==='tv' && !channelById.has(id)) {
-      const event = await source.find(id);
-      return {meta:event ? source.preview(event) : null,cacheMaxAge:0};
+    if ((source || config.studio) && ownsHub(profile) && type==='tv' && !channelById.has(id)) {
+      const event = await source?.find(id);
+      return {meta:event && source ? source.preview(event) : null,cacheMaxAge:0};
     }
     if (ownsHub(profile) && type === 'tv' && channelById.has(id)) {
       const channel = channelById.get(id)!;
-      return { meta: { id, type: 'tv', name: channel.name, poster: channel.poster } };
+      return { meta: { id, type: 'tv', name: channel.name, poster: channel.poster },cacheMaxAge:0 };
     }
     if ((type !== 'movie' && type !== 'series') || !/^tt[0-9]{7,10}$/.test(id)) throw httpError(404, 'Title not found');
     let success=false;

@@ -752,6 +752,12 @@ export async function unlinkAccount(credentials: Credentials, id: string) {
   );
 }
 
+export async function refreshPersonalFeed(credentials:Credentials,id:string){
+  return api<{changed:boolean}>(`POST /linked-accounts/${id}/feed`,authed(credentials));
+}
+export async function syncChangedAccounts(credentials:Credentials){
+  return api<(LinkedAccountPushAllResult & {unchanged?:boolean})[]>('POST /linked-accounts/sync',authed(credentials));
+}
 export async function pushLinkedAccount(credentials: Credentials, id: string) {
   return api<LinkedAccountPushResult>(
     `POST /linked-accounts/${id}/push`,
@@ -770,7 +776,7 @@ export async function pushAllLinkedAccounts(credentials: Credentials) {
  * Fetch a Stremio manifest from a URL
  */
 export async function fetchManifest(url: string): Promise<any> {
-  const response = await fetch(url);
+  const response = await fetch(url,{cache:'no-store'});
   if (!response.ok) {
     throw new Error(
       `Failed to fetch manifest: ${response.status} ${response.statusText}`

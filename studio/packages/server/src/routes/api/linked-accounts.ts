@@ -8,6 +8,7 @@ import {
   listPlatforms,
   UserRepository,
 } from '@aiostreams/core';
+import {requireAdmin} from '../../middlewares/auth.js';
 import { createResponse } from '../../utils/responses.js';
 import { resolveConfigCredentials } from '../../utils/basic-auth.js';
 
@@ -154,5 +155,13 @@ router.post(
   '/push',
   handle(async (_req, uuid) => LinkedAccountService.pushAll(uuid))
 );
+
+router.post('/sync',handle(async (_req,uuid)=>LinkedAccountService.pushAll(uuid,true)));
+router.post('/:id/feed',requireAdmin,handle(async(req,uuid)=>{
+  const {personalFeedToken,personalManifest,personalOrigin}=req.app.locals;
+  if(!personalOrigin||req.get('origin')!==personalOrigin||!personalFeedToken||!personalManifest)
+    throw new APIError(constants.ErrorCode.FORBIDDEN,403,'Studio owner required');
+  return LinkedAccountService.refreshFeed(uuid,id(req),personalFeedToken,await personalManifest());
+}));
 
 export default router;

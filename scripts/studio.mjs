@@ -87,9 +87,20 @@ export async function standalone(databasePath) {
   const { default: studio } =
     await import('../studio/packages/server/dist/app.js');
   studio.locals.personalFeedToken = token;
-  const feed = await buildServer(db, config);
+  const feed = await buildServer(db, config, undefined, undefined, token);
+  studio.locals.editSports = config.editSports;
   feed.addHook('onClose', async () => db.$disconnect());
   await feed.ready();
+  studio.locals.personalOrigin = config.publicBaseUrl;
+  studio.locals.personalManifest = async () => {
+    const result = await feed.inject({
+      method: 'GET',
+      url: '/' + token + '/manifest.json',
+    });
+    if (result.statusCode !== 200) throw Error('Personal Feed unavailable');
+    return result.json();
+  };
+  studio.locals.onConfigSaved = () => config.invalidateStudio?.();
   return start(
     (req, res) => {
       if (req.url === '/' || req.url === '/configure') {

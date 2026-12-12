@@ -1,7 +1,7 @@
 import { TtlCache } from '../../../packages/shared/cache.js';
 import { AdaptiveTimeout, PerformanceMetrics } from '../../../packages/shared/performance.js';
 
-export type Channel = { id: string; name: string; group: 'f1' | 'live'; url: string; poster?: string };
+export type Channel = { id: string; name: string; group: 'f1' | 'football' | 'live'; url: string; backups?: string[]; labels?: string[]; poster?: string };
 export type Stream = Record<string, unknown>;
 const validMedia = (type: string, id: string) => type === 'movie' ? /^tt\d{7,10}$/.test(id) : type === 'series' && /^tt\d{7,10}:\d{1,4}:\d{1,5}$/.test(id);
 export function httpUrl(value: string, privateHost = false): URL {

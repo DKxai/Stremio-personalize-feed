@@ -1,5 +1,6 @@
 export const CATALOGS = [
   { id: 'recommended', name: 'Dành cho bạn' },
+  { id: 'cinema', name: 'Phim chiếu rạp' },
   { id: 'japanese', name: 'Phim Nhật dành cho bạn' },
   { id: 'korean', name: 'Phim Hàn dành cho bạn' },
   { id: 'chinese', name: 'Phim Trung dành cho bạn' },
@@ -36,4 +37,4 @@ export const CATALOGS = [
 export type CatalogId = (typeof CATALOGS)[number]['id'];
 export const isCatalogId = (id: string): id is CatalogId => CATALOGS.some(c => c.id === id);
 export const PAGE_SIZE = 100;
-export const isFreshCatalog = (id: CatalogId) => id.startsWith('new') || id === 'recent' || ['anime-new', 'anime-season', 'anime-episodes', 'anime-upcoming'].includes(id);
+export const isFreshCatalog = (id: CatalogId) => id === 'cinema' || id.startsWith('new') || id === 'recent' || ['anime-new', 'anime-season', 'anime-episodes', 'anime-upcoming'].includes(id);

@@ -8,6 +8,7 @@ import {
   updateUserConfig,
   fetchManifest,
   pushAllLinkedAccounts,
+  syncChangedAccounts,
   type LinkedAccountPushAllResult,
 } from '@/lib/api';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -74,10 +75,11 @@ function legacyManifestNotice(uuid: string): ManifestNotice {
  */
 async function runAutoPush(
   uuid: string,
-  password: string | null
-): Promise<LinkedAccountPushAllResult[] | null> {
+  password: string | null,
+  changedOnly=false
+): Promise<(LinkedAccountPushAllResult & {unchanged?:boolean})[] | null> {
   try {
-    const results = await pushAllLinkedAccounts({ uuid, password });
+    const results = changedOnly ? await syncChangedAccounts({uuid,password}) : await pushAllLinkedAccounts({ uuid, password });
     for (const result of results.filter((entry) => !entry.ok)) {
       toast.error(`Could not push to ${result.label}: ${result.error ?? ''}`);
     }
@@ -202,30 +204,37 @@ export function SaveProvider({ children }: { children: React.ReactNode }) {
   const checkManifestChange = React.useCallback(async () => {
     if (!manifestUrl || !uuid) return;
     try {
-      const newManifest = await fetchManifest(manifestUrl);
+      // Variants can change even when the base manifest is identical.
+      const syncing=pushBehaviour==='auto' ? runAutoPush(uuid,password,true) : null;
+      const newManifest = await fetchManifest(manifestUrl).catch(()=>null);
       const currentSavedManifest = savedManifestRef.current;
 
       const hasChanged =
-        currentSavedManifest !== null &&
+        newManifest!==null && currentSavedManifest !== null &&
         hasAnyManifestChanges(currentSavedManifest, newManifest);
 
       // Runs before the notice is considered, so an automatic push still
       // happens for someone who dismissed the notice permanently.
-      if (hasChanged && pushBehaviour === 'auto') {
-        const results = await runAutoPush(uuid, password);
+      if (syncing) {
+        const results = await syncing;
         void queryClient.invalidateQueries({
           queryKey: LINKED_ACCOUNTS_QUERY_ROOT,
         });
-        if (results?.some((result) => result.ok)) {
-          const ok = results.filter((result) => result.ok).length;
+        if (!results?.length) {
+          if(results) toast.warning('Chưa có tài khoản cho phép cập nhật. Mở Stremio → Linked accounts.');
+          return;
+        }
+        if (results.some((result) => result.ok && !result.unchanged)) {
+          const ok = results.filter((result) => result.ok && !result.unchanged).length;
           toast.success(
             `Pushed to ${ok} linked ${ok === 1 ? 'account' : 'accounts'}`
           );
         }
         // The push already happened, so the diff is not worth interrupting for.
-        setSavedManifest(newManifest);
+        if(newManifest) setSavedManifest(newManifest);
         return;
       }
+      if (!newManifest){toast.warning('Đã lưu, chưa đọc được manifest mới.');return;}
       setPushResults(null);
 
       if (hasChanged && manifestNotice !== 'never') {
