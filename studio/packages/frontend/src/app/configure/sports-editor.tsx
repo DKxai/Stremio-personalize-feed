@@ -1,3 +1,4 @@
+import { useUserData } from '@/context/userData';
 import React, { useEffect, useState } from 'react';
 import {
   BiChevronDown,
@@ -7,6 +8,58 @@ import {
   BiPencil,
 } from 'react-icons/bi';
 
+export const sportNames = [
+  'F1',
+  'Bóng đá',
+  'Bóng rổ',
+  'Quần vợt',
+  'Đua xe',
+  'Võ thuật',
+  'Bóng chày',
+  'Khúc côn cầu',
+  'Bóng bầu dục Mỹ',
+  'Khác',
+];
+function SportFilter({
+  value = [],
+  onChange,
+}: {
+  value?: string[];
+  onChange: (groups: string[]) => void;
+}) {
+  return (
+    <fieldset className="space-y-2 py-2">
+      <legend>Môn đưa vào catalog</legend>
+      <div className="flex flex-wrap gap-2">
+        {['', ...sportNames].map((name) => {
+          const active = name ? value.includes(name) : !value.length;
+          return (
+            <button
+              type="button"
+              key={name}
+              aria-pressed={active}
+              className={
+                'rounded-full px-3 py-2 text-sm ' +
+                (active ? 'bg-blue-700 text-white' : 'bg-gray-800')
+              }
+              onClick={() =>
+                onChange(
+                  !name
+                    ? []
+                    : active
+                      ? value.filter((v) => v !== name)
+                      : [...value, name]
+                )
+              }
+            >
+              {name || 'Tất cả'}
+            </button>
+          );
+        })}
+      </div>
+    </fieldset>
+  );
+}
 const groups = {
   f1: 'F1',
   football: 'Bóng đá',
@@ -23,11 +76,13 @@ type Row = {
   live?: string;
   replay?: string;
   origins?: string[];
+  includeGroups?: string[];
 };
 type Settings = {
   revision: number;
   rows: Row[];
   primaryEnabled: boolean;
+  primaryGroups?: string[];
   origins: string[];
 };
 const field =
@@ -53,31 +108,19 @@ async function request(settings?: Settings): Promise<Settings> {
           ? 'Hãy đăng nhập lại bằng tài khoản quản trị.'
           : res.status === 413
             ? 'Danh sách quá lớn. Hãy rút gọn các URL.'
-            : 'Kiểm tra tên, URL HTTPS công khai, ID catalog và CDN. Không dùng nguồn trùng lặp.',
+            : 'Kiểm tra tên, URL HTTPS công khai, ID catalog và CDN. Không dùng nguồn trùng lặp.'
     );
   return res.json();
 }
-function Cdns({
-  value = [],
-  update,
-}: {
-  value?: string[];
-  update: (v: string[]) => void;
-}) {
-  return (
-    <label className="block text-sm">
-      CDN tin cậy · mỗi dòng một địa chỉ
-      <textarea
-        className={field}
-        placeholder="https://cdn.example.com"
-        value={value.join('\n')}
-        onChange={(e) => update(e.target.value.split('\n'))}
-      />
-    </label>
-  );
-}
 const trim = (v?: string[]) => v?.map((x) => x.trim()).filter(Boolean) ?? [];
 export function SportsEditor({ onSaved }: { onSaved: () => void }) {
+  const { userData } = useUserData();
+  const imported = (userData.presets ?? []).filter(
+    (p) =>
+      p.enabled &&
+      p.type === 'custom' &&
+      typeof p.options.manifestUrl === 'string'
+  );
   const [data, set] = useState<Settings>();
   const [search, filter] = useState('');
   const [collapsed, collapse] = useState(false);
@@ -123,7 +166,7 @@ export function SportsEditor({ onSaved }: { onSaved: () => void }) {
     fail('');
     say('');
   }
-  function add(group: Row['group']) {
+  function add(group: Row['group'], name = '', url = '', mode = 'both') {
     const id = crypto.randomUUID();
     patch({
       rows: [
@@ -131,9 +174,15 @@ export function SportsEditor({ onSaved }: { onSaved: () => void }) {
           id,
           group,
           enabled: true,
-          name: '',
-          links: [{ value: '' }],
-          ...(group === 'addon' ? { type: 'sport', live: 'sports_live' } : {}),
+          name,
+          links: [{ value: url }],
+          ...(group === 'addon'
+            ? {
+                type: 'tv',
+                live: mode === 'replay' ? 'off' : 'auto',
+                replay: mode === 'live' ? '' : 'auto',
+              }
+            : {}),
         },
         ...rows,
       ],
@@ -183,8 +232,9 @@ export function SportsEditor({ onSaved }: { onSaved: () => void }) {
       {!collapsed && (
         <>
           <p className="text-sm text-gray-400">
-            Kênh TV nằm riêng với sự kiện đang trực tiếp. Chỉ thêm nguồn bạn có
-            quyền xem.
+            Live Sport gộp sự kiện và kênh riêng. Replay gộp các bản xem lại.
+            Chọn mẫu rồi lưu nguồn bạn có quyền sử dụng. Chỉ nhập manifest,
+            không dán khóa TorBox vào đây.
           </p>
           <div className="flex flex-wrap gap-2">
             <button
@@ -197,13 +247,90 @@ export function SportsEditor({ onSaved }: { onSaved: () => void }) {
             </button>
             <button
               className={button}
-              disabled={addons >= 3}
+              disabled={addons >= 8}
               onClick={() => add('addon')}
             >
               <BiPlus />
               Thêm add-on
             </button>
           </div>
+          <details className="rounded-xl border border-gray-700 p-3">
+            <summary className="cursor-pointer font-medium">
+              Thêm từ mẫu hoặc add-on Studio
+            </summary>
+            <p className="my-2 text-sm text-gray-400">
+              StremVerse và F1 Live có sẵn đường dẫn công khai. Các mẫu khác cần
+              manifest của bạn. Khi thêm từ Studio, trang này lưu một bản cấu
+              hình riêng.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <button
+                className={button}
+                disabled={addons >= 8}
+                onClick={() =>
+                  add(
+                    'addon',
+                    'StremVerse',
+                    'https://stremverse1.alwaysdata.net/manifest.json'
+                  )
+                }
+              >
+                + StremVerse · Live và Replay
+              </button>
+              <button
+                className={button}
+                disabled={addons >= 8}
+                onClick={() => add('addon', 'Sports Replay', '', 'replay')}
+              >
+                + Sports Replay · TorBox
+              </button>
+              <button
+                className={button}
+                disabled={addons >= 8}
+                onClick={() => add('addon', 'Formulio', '', 'replay')}
+              >
+                + Formulio · F1 / MotoGP
+              </button>
+              <button
+                className={button}
+                disabled={addons >= 8}
+                onClick={() => add('addon', 'Motorsport Hub')}
+              >
+                + Motorsport Hub
+              </button>
+              <button
+                className={button}
+                disabled={addons >= 8}
+                type="button"
+                onClick={() =>
+                  add(
+                    'addon',
+                    'F1 Live',
+                    'https://f290f50675d2-f1live.baby-beamup.club/manifest.json',
+                    'live'
+                  )
+                }
+              >
+                + F1 Live
+              </button>
+              {imported.map((p) => (
+                <button
+                  key={p.instanceId}
+                  className={button}
+                  disabled={addons >= 8}
+                  onClick={() =>
+                    add(
+                      'addon',
+                      String(p.options.name || 'Studio'),
+                      String(p.options.manifestUrl)
+                    )
+                  }
+                >
+                  + Studio · {String(p.options.name || 'Custom')}
+                </button>
+              ))}
+            </div>
+          </details>
           {rows.length > 4 && (
             <input
               className={field}
@@ -226,7 +353,7 @@ export function SportsEditor({ onSaved }: { onSaved: () => void }) {
             const update = (part: Partial<Row>) =>
               patch({
                 rows: rows.map((row) =>
-                  row.id === r.id ? { ...row, ...part } : row,
+                  row.id === r.id ? { ...row, ...part } : row
                 ),
               });
             const addon = r.group === 'addon';
@@ -321,7 +448,7 @@ export function SportsEditor({ onSaved }: { onSaved: () => void }) {
                             onChange={(e) =>
                               update({
                                 links: r.links.map((l, j) =>
-                                  j === k ? { ...l, value: e.target.value } : l,
+                                  j === k ? { ...l, value: e.target.value } : l
                                 ),
                               })
                             }
@@ -337,7 +464,7 @@ export function SportsEditor({ onSaved }: { onSaved: () => void }) {
                             onChange={(e) =>
                               update({
                                 links: r.links.map((l, j) =>
-                                  j === k ? { ...l, label: e.target.value } : l,
+                                  j === k ? { ...l, label: e.target.value } : l
                                 ),
                               })
                             }
@@ -372,8 +499,8 @@ export function SportsEditor({ onSaved }: { onSaved: () => void }) {
                     {addon ? (
                       <>
                         <p className="text-gray-400">
-                          Cần catalog có trạng thái LIVE, giờ bắt đầu và luồng
-                          HLS. Lấy type và id trong manifest của nhà cung cấp.
+                          auto tự đọc catalog từ manifest. Nếu không nhận ra,
+                          nhập type và ID chính xác. Dùng off để bỏ qua một mục.
                         </p>
                         {(['type', 'live', 'replay'] as const).map((k) => (
                           <label key={k} className="block">
@@ -393,10 +520,45 @@ export function SportsEditor({ onSaved }: { onSaved: () => void }) {
                             />
                           </label>
                         ))}
-                        <Cdns
-                          value={r.origins}
-                          update={(origins) => update({ origins })}
+                        <SportFilter
+                          value={r.includeGroups}
+                          onChange={(includeGroups) =>
+                            update({ includeGroups })
+                          }
                         />
+                        <label className="block">
+                          Nội dung
+                          <select
+                            className={field}
+                            value={
+                              r.live === 'off'
+                                ? 'replay'
+                                : !r.replay || r.replay === 'off'
+                                  ? 'live'
+                                  : 'both'
+                            }
+                            onChange={(e) =>
+                              update({
+                                live:
+                                  e.target.value === 'replay'
+                                    ? 'off'
+                                    : r.live === 'off'
+                                      ? 'auto'
+                                      : r.live,
+                                replay:
+                                  e.target.value === 'live'
+                                    ? ''
+                                    : !r.replay || r.replay === 'off'
+                                      ? 'auto'
+                                      : r.replay,
+                              })
+                            }
+                          >
+                            <option value="both">Live và Replay</option>
+                            <option value="live">Chỉ Live</option>
+                            <option value="replay">Chỉ Replay</option>
+                          </select>
+                        </label>
                       </>
                     ) : (
                       <button
@@ -446,7 +608,7 @@ export function SportsEditor({ onSaved }: { onSaved: () => void }) {
           })}
           <details className="text-sm">
             <summary className="cursor-pointer py-2">
-              Sports Streams · bật/tắt và CDN
+              Sports Streams · bật/tắt
             </summary>
             <label className="mb-3 flex gap-2">
               <input
@@ -456,9 +618,9 @@ export function SportsEditor({ onSaved }: { onSaved: () => void }) {
               />
               Dùng Sports Streams khi đã kết nối
             </label>
-            <Cdns
-              value={data.origins}
-              update={(origins) => patch({ origins })}
+            <SportFilter
+              value={data.primaryGroups}
+              onChange={(primaryGroups) => patch({ primaryGroups })}
             />
           </details>
         </>

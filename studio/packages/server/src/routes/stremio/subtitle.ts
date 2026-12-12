@@ -1,5 +1,7 @@
+import { offerTranslation } from './translation.js';
 import { Router, Request, Response, NextFunction } from 'express';
 import {
+  config,
   AIOStreams,
   SubtitleResponse,
   createLogger,
@@ -39,15 +41,14 @@ router.get(
       const { type, id } = req.params;
       const extras = rawExtras(req);
 
-      res
-        .status(200)
-        .json(
-          transformer.transformSubtitles(
-            await (
-              await new AIOStreams(req.userData).initialise()
-            ).getSubtitles(type, id, extras)
-          )
-        );
+      const engine = await new AIOStreams(req.userData).initialise('subtitles');
+      const result = transformer.transformSubtitles(
+        await engine.getSubtitles(type, id, extras)
+      );
+      const uuid = req.userData.uuid;
+      if (uuid && req.app.locals.hasTranslation?.(uuid))
+        offerTranslation(result, uuid, config.bootstrap.baseUrl);
+      res.status(200).json(result);
     } catch (error) {
       let errorMessage =
         error instanceof Error ? error.message : 'Unknown error';

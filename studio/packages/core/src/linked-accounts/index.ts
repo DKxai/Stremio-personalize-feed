@@ -7,3 +7,4 @@ export {
   type OwnManifestUrl,
 } from './manifest-urls.js';
 export { LinkedAccountService } from './service.js';
+export * from './progressive.js';

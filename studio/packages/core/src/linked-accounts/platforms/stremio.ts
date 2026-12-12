@@ -1,11 +1,14 @@
-import {planFeedRefresh, type StremioAddon} from '../feed.js';
-import {isDeepStrictEqual} from 'node:util';
+import { planFeedRefresh, type StremioAddon } from '../feed.js';
+import { batchUrl, batchIds, batchManifest } from '../progressive.js';
+import type { Manifest } from '../../db/schemas.js';
+import { isDeepStrictEqual } from 'node:util';
 import { APIError, ErrorCode } from '../../utils/constants.js';
 import { createLogger } from '../../logging/logger.js';
 import { requestJson, unexpectedResponse } from '../http.js';
 import { addonUrlKey, addonUrlOf, matchInstalled } from '../matching.js';
 import type {
   ConnectResult,
+  ResolvedManifest,
   LinkedAccountPlatform,
   ProbeResult,
   PushOutcome,
@@ -84,34 +87,69 @@ async function readCollection(authKey: string): Promise<StremioAddon[]> {
   };
 
   const first = await get();
-  if (!Array.isArray(first?.addons) || first.addons.some(entry=>!entry || !addonUrlOf(entry))) {
-    throw new APIError(ErrorCode.BAD_REQUEST,502,'Cannot read the complete Stremio collection. Nothing was changed.');
+  if (
+    !Array.isArray(first?.addons) ||
+    first.addons.some((entry) => !entry || !addonUrlOf(entry))
+  ) {
+    throw new APIError(
+      ErrorCode.BAD_REQUEST,
+      502,
+      'Cannot read the complete Stremio collection. Nothing was changed.'
+    );
   }
   return first.addons;
 }
 
-export async function refreshInstalledFeed(authKey:string,url:string,manifest:Record<string,unknown>) {
-  const current=await readCollection(authKey);
+export async function refreshInstalledFeed(
+  authKey: string,
+  url: string,
+  manifest: Record<string, unknown>
+) {
+  const current = await readCollection(authKey);
   let next;
-  try {next=planFeedRefresh(current,url,manifest);}
-  catch {throw new APIError(ErrorCode.BAD_REQUEST,409,'Cần đúng một Personal Feed của hồ sơ này đã cài trên Stremio.');}
-  if(!next)return {changed:false};
-  await writeCollection(authKey,current,next);
-  return {changed:true};
+  try {
+    next = planFeedRefresh(current, url, manifest);
+  } catch {
+    throw new APIError(
+      ErrorCode.BAD_REQUEST,
+      409,
+      'Cần đúng một Personal Feed của hồ sơ này đã cài trên Stremio.'
+    );
+  }
+  if (!next) return { changed: false };
+  await writeCollection(authKey, current, next);
+  return { changed: true };
 }
 
 // Stremio replaces the entire list. Re-read immediately before writing to catch concurrent edits.
-async function writeCollection(authKey:string,current:StremioAddon[],next:StremioAddon[]){
-  if(!isDeepStrictEqual(current,await readCollection(authKey)))
-    throw new APIError(ErrorCode.BAD_REQUEST,409,'Danh sách add-on vừa thay đổi. Hãy thử đồng bộ lại.');
-  const written=await call('AddonCollectionSet',{authKey,addons:next});
-  if(written.error)throw rejected(written.error);
+async function writeCollection(
+  authKey: string,
+  current: StremioAddon[],
+  next: StremioAddon[]
+) {
+  if (!isDeepStrictEqual(current, await readCollection(authKey)))
+    throw new APIError(
+      ErrorCode.BAD_REQUEST,
+      409,
+      'Danh sách add-on vừa thay đổi. Hãy thử đồng bộ lại.'
+    );
+  const written = await call('AddonCollectionSet', { authKey, addons: next });
+  if (written.error) throw rejected(written.error);
 }
 
-async function signIn(email:string,password:string):Promise<string>{
-  const login=await call<{authKey?:string}>('Login',{type:'Auth',email,password});
-  if(login.error)throw rejected(login.error);
-  if(!login.result?.authKey)throw new APIError(ErrorCode.BAD_REQUEST,400,'Stremio did not return a session.');
+async function signIn(email: string, password: string): Promise<string> {
+  const login = await call<{ authKey?: string }>('Login', {
+    type: 'Auth',
+    email,
+    password,
+  });
+  if (login.error) throw rejected(login.error);
+  if (!login.result?.authKey)
+    throw new APIError(
+      ErrorCode.BAD_REQUEST,
+      400,
+      'Stremio did not return a session.'
+    );
   return login.result.authKey;
 }
 
@@ -214,59 +252,19 @@ export const stremioPlatform: LinkedAccountPlatform = {
     const { authKey } = account.credentials;
     const current = await readCollection(authKey);
 
-    const merged = current.slice();
-    const outcomes: PushOutcome[] = [];
-    // URL keys we rewrote or dropped on purpose, and the entries to drop.
-    const claimed = new Set<string>();
-    const dropped = new Set<number>();
-
-    for (const { url, manifest } of manifests) {
-      const { index, staleIndices } = matchInstalled(
-        merged,
-        {
-          url,
-          manifestId: typeof manifest.id === 'string' ? manifest.id : undefined,
-        },
-        (_entry, at) => !dropped.has(at)
-      );
-
-      if (index < 0) {
-        merged.push({ transportUrl: url, manifest });
-        outcomes.push({ url, status: 'installed' });
-        continue;
-      }
-
-      const existing = merged[index];
-      if (existing.flags?.protected) {
-        outcomes.push({ url, status: 'unchanged' });
-        continue;
-      }
-
-      // Stremio caches the manifest it was given, so the entry has to be
-      // rewritten with the current one.
-      claimed.add(addonUrlKey(addonUrlOf(existing)));
-      merged[index] = { ...existing, transportUrl: url, manifest };
-      outcomes.push({ url, status: 'refreshed' });
-
-      // Earlier pushes of this same addon, left behind under a URL it has
-      // since rotated away from. Keeping them shows the user two of it.
-      for (const stale of staleIndices) {
-        if (merged[stale].flags?.protected) continue;
-        claimed.add(addonUrlKey(addonUrlOf(merged[stale])));
-        dropped.add(stale);
-      }
-    }
-
-    const next = merged.filter((_, index) => !dropped.has(index));
-    assertSafeReplacement(current, next, claimed, dropped.size);
-
+    const { next, outcomes, removed } = planStremioCollection(
+      current,
+      manifests,
+      account.config.progressive,
+      account.removeProgressive
+    );
     if (outcomes.every((outcome) => outcome.status === 'unchanged')) {
       return { outcomes };
     }
 
-    await writeCollection(authKey,current,next);
+    await writeCollection(authKey, current, next);
     logger.info(
-      { count: next.length, pushed: manifests.length, removed: dropped.size },
+      { count: next.length, pushed: outcomes.length, removed },
       'pushed manifest to stremio'
     );
     return { outcomes };
@@ -304,4 +302,123 @@ function assertSafeReplacement(
       );
     }
   }
+}
+
+export function planStremioCollection(
+  current: StremioAddon[],
+  manifests: ResolvedManifest[],
+  progressive = false,
+  removeProgressive = false
+) {
+  if (progressive) {
+    const { url, manifest } = manifests[0];
+    const base = manifest as Manifest;
+    if (
+      manifests.length !== 1 ||
+      !base.resources.some(
+        (r) => (typeof r === 'string' ? r : r.name) === 'stream'
+      )
+    )
+      throw new APIError(
+        ErrorCode.BAD_REQUEST,
+        400,
+        'Lưu một cấu hình có nguồn xem trước khi bật.'
+      );
+    manifests = batchIds.map((b) => ({
+      url: batchUrl(url, b),
+      manifest: batchManifest(base, b),
+    }));
+  }
+  const merged = current.slice();
+  const outcomes: PushOutcome[] = [];
+  // URL keys we rewrote or dropped on purpose, and the entries to drop.
+  const claimed = new Set<string>();
+  const dropped = new Set<number>();
+
+  for (const { url, manifest } of manifests) {
+    const { index, staleIndices } = matchInstalled(
+      merged,
+      {
+        url,
+        manifestId: typeof manifest.id === 'string' ? manifest.id : undefined,
+      },
+      (_entry, at) => !dropped.has(at)
+    );
+
+    if (index < 0) {
+      merged.push({ transportUrl: url, manifest });
+      outcomes.push({ url, status: 'installed' });
+      continue;
+    }
+
+    const existing = merged[index];
+    if (existing.flags?.protected) {
+      outcomes.push({ url, status: 'unchanged' });
+      continue;
+    }
+
+    // Stremio caches the manifest it was given, so the entry has to be
+    // rewritten with the current one.
+    claimed.add(addonUrlKey(addonUrlOf(existing)));
+    merged[index] = { ...existing, transportUrl: url, manifest };
+    outcomes.push({ url, status: 'refreshed' });
+
+    // Earlier pushes of this same addon, left behind under a URL it has
+    // since rotated away from. Keeping them shows the user two of it.
+    for (const stale of staleIndices) {
+      if (merged[stale].flags?.protected) continue;
+      claimed.add(addonUrlKey(addonUrlOf(merged[stale])));
+      dropped.add(stale);
+    }
+  }
+
+  // Undo only our own companions, checking the exact credential-bearing URL
+  // as well as the add-on id. Leave other installations and protected rows alone.
+  if (removeProgressive && !progressive)
+    for (const { url, manifest } of manifests) {
+      for (const batch of batchIds.slice(1)) {
+        const expected = batchUrl(url, batch);
+        merged.forEach((row, i) => {
+          if (
+            !row.flags?.protected &&
+            addonUrlOf(row) === expected &&
+            row.manifest?.id === manifest.id + '.batch.' + batch
+          ) {
+            dropped.add(i);
+            claimed.add(addonUrlKey(expected));
+          }
+        });
+      }
+    }
+  const next = merged.filter((_, index) => !dropped.has(index));
+  if (progressive) {
+    // Keep the original add-on's position, moving only these five companions.
+    const start = next.findIndex((row) => addonUrlOf(row) === manifests[0].url);
+    if (
+      start < 0 ||
+      manifests.some(
+        (m) =>
+          !next.some(
+            (row) => !row.flags?.protected && addonUrlOf(row) === m.url
+          )
+      )
+    )
+      throw new APIError(
+        ErrorCode.BAD_REQUEST,
+        409,
+        'Không thể thay đổi add-on được bảo vệ.'
+      );
+    const companions = manifests
+      .slice(1)
+      .map((m) => next.find((row) => addonUrlOf(row) === m.url)!);
+    for (const row of companions) next.splice(next.indexOf(row), 1);
+    next.splice(
+      next.findIndex((row) => addonUrlOf(row) === manifests[0].url) + 1,
+      0,
+      ...companions
+    );
+  }
+  assertSafeReplacement(current, next, claimed, dropped.size);
+
+  return { next, outcomes, removed: dropped.size };
 }

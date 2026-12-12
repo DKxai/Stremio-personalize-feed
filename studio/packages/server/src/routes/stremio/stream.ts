@@ -5,10 +5,11 @@ import {
   config as appConfig,
   createLogger,
   StremioTransformer,
-  Cache,
-  IdParser,
 } from '@aiostreams/core';
 import { trackResource } from '../../middlewares/analytics.js';
+
+import { stremioStreamRateLimiter } from '../../middlewares/ratelimit.js';
+import { progressivePage } from './progressive.js';
 
 const router: Router = Router();
 
@@ -17,6 +18,7 @@ const logger = createLogger('server');
 router.use(trackResource('stream'));
 
 interface StreamParams {
+  [key: string]: string;
   type: string;
   id: string;
 }
@@ -51,7 +53,14 @@ router.get(
     try {
       const { type, id } = req.params;
 
-      const aiostreams = await new AIOStreams(req.userData).initialise();
+      if (res.locals.batch) {
+        res.set('Cache-Control', 'private, no-store').json(
+          await progressivePage(req.userData, type, id, provideStreamData, res.locals.batch, () => stremioStreamRateLimiter.tryConsume(req))
+        );
+        return;
+      }
+
+      const aiostreams = await new AIOStreams(req.userData).initialise('stream');
 
       const disableAutoplay = await aiostreams.shouldStopAutoPlay(type, id);
 

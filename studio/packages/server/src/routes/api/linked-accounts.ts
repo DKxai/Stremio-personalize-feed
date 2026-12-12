@@ -147,6 +147,14 @@ router.delete(
 );
 
 router.post(
+  '/:id/progressive',
+  handle(async (req, uuid) => {
+    const { enabled } = parse(z.object({ enabled: z.boolean() }), req.body);
+    return LinkedAccountService.push(uuid, id(req), false, enabled);
+  })
+);
+
+router.post(
   '/:id/push',
   handle(async (req, uuid) => LinkedAccountService.push(uuid, id(req)))
 );
@@ -155,6 +163,14 @@ router.post(
   '/push',
   handle(async (_req, uuid) => LinkedAccountService.pushAll(uuid))
 );
+
+router.post('/personal',requireAdmin,handle(async(req,uuid)=>{
+  const {personalOrigin,selectPersonal}=req.app.locals;
+  if(!personalOrigin||req.get('origin')!==personalOrigin||!selectPersonal)
+    throw new APIError(constants.ErrorCode.FORBIDDEN,403,'Studio owner required');
+  const {enabled,translate}=parse(z.object({enabled:z.boolean().optional(),translate:z.boolean().optional()}),req.body);
+  return selectPersonal(uuid,enabled,translate);
+}));
 
 router.post('/sync',handle(async (_req,uuid)=>LinkedAccountService.pushAll(uuid,true)));
 router.post('/:id/feed',requireAdmin,handle(async(req,uuid)=>{

@@ -149,7 +149,7 @@ async function pingStreamUrls(
  *  - it declares idPrefixes and at least one matches the id, or
  *  - it declares no idPrefixes (accepts all ids)
  */
-function getAddonsForResource(
+export function getAddonsForResource(
   ctx: Pick<AIOStreamsContext, 'supportedResources' | 'addons'>,
   resourceName: string,
   type: string,
@@ -743,6 +743,8 @@ export async function getStreams(
     pipelineCacheKey = `${getSimpleTextHash(
       JSON.stringify(ctx.userData)
     )}:${type}:${id}`;
+    if (ctx.options?.streamPartition)
+      pipelineCacheKey = 'provider:' + ctx.options.streamPartition + ':' + pipelineCacheKey;
     const cached = await pipelineResultCache.get(pipelineCacheKey);
     if (cached !== undefined) {
       // The fetch pipeline that normally populates the context's backing fields
@@ -1127,6 +1129,18 @@ export async function getMeta(
   return { success: false, data: null, errors };
 }
 
+export function subtitleLanguage(lang: string) {
+  const name = lang.trim().toLowerCase().split(/[-_ (]/)[0];
+  if (['vi','vie','vietnamese','vietnam'].includes(name) || /^tiếng việt/i.test(lang.trim())) return 'vietnamese';
+  if (['en','eng','english'].includes(name)) return 'english';
+  return name;
+}
+function subtitlePriority(lang: string, user: UserData) {
+  const order = user.preferredSubtitles?.length ? user.preferredSubtitles : ['Vietnamese','English'];
+  const index = order.findIndex(l => subtitleLanguage(l) === subtitleLanguage(lang));
+  return index < 0 ? order.length : index;
+}
+
 export async function getSubtitles(
   ctx: AIOStreamsContext,
   type: string,
@@ -1138,33 +1152,48 @@ export async function getSubtitles(
   const supportedAddons = getAddonsForResource(ctx, 'subtitles', type, id);
   const parsedExtras = new ExtrasParser(extras);
 
-  let errors: AIOStreamsError[] = ctx.addonInitialisationErrors.map(
+  const errors: AIOStreamsError[] = ctx.addonInitialisationErrors.map(
     (error) => ({
       title: `[❌] ${getAddonName(error.addon)}`,
       description: error.error,
     })
   );
-  let allSubtitles: Subtitle[] = [];
-
-  await Promise.all(
-    supportedAddons.map(async (addon) => {
-      try {
-        const subtitles = await new Wrapper(addon).getSubtitles(
-          type,
-          id,
-          parsedExtras.toString()
-        );
-        if (subtitles) allSubtitles.push(...subtitles);
-      } catch (error) {
-        errors.push({
-          title: `[❌] ${getAddonName(addon)}`,
-          description: error instanceof Error ? error.message : String(error),
-        });
+  const lists: Subtitle[][] = supportedAddons.map(() => []);
+  const done = Promise.withResolvers<void>();
+  let grace: NodeJS.Timeout | undefined;
+  let closed = false;
+  const tasks = supportedAddons.map(async (addon,i) => {
+    try {
+      const rows = await new Wrapper(addon).getSubtitles(type, id, parsedExtras.toString());
+      if (closed) return;
+      lists[i] = rows;
+      // A preferred track is usable now. Give other providers a short chance
+      // to add a better release without waiting for their full timeout.
+      if (!grace && rows.some(s => subtitlePriority(s.lang, ctx.userData) === 0)) {
+        grace = setTimeout(done.resolve, 180);
       }
-    })
-  );
-
-  return { success: true, data: allSubtitles, errors };
+    } catch {
+      if (!closed) errors.push({ title: getAddonName(addon), description: 'Subtitle provider unavailable' });
+    }
+  });
+  const budget = setTimeout(done.resolve, 5500);
+  await Promise.race([Promise.all(tasks), done.promise]);
+  closed = true;
+  clearTimeout(budget);
+  clearTimeout(grace);
+  // Snapshot before returning. Late tasks can warm the wrapper cache only.
+  const seen = new Set<string>();
+  const ids = new Set<string>();
+  const allSubtitles: Subtitle[] = [];
+  for (const rows of lists) for (const track of rows) {
+    if (seen.has(track.url)) continue;
+    seen.add(track.url);
+    const id = ids.has(track.id) ? track.id + '-' + getSimpleTextHash(track.url).slice(0,10) : track.id;
+    ids.add(id);
+    allSubtitles.push({ ...track, id });
+  }
+  allSubtitles.sort((a,b) => subtitlePriority(a.lang, ctx.userData) - subtitlePriority(b.lang, ctx.userData));
+  return { success: true, data: allSubtitles, errors: allSubtitles.length ? [] : [...errors] };
 }
 
 export async function getAddonCatalog(

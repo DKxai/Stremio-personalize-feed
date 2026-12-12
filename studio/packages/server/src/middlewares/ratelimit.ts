@@ -14,6 +14,7 @@ import {
   APIError,
   Cache,
   REDIS_PREFIX,
+  batchIds,
 } from '@aiostreams/core';
 
 const logger = createLogger('server');
@@ -215,6 +216,17 @@ const stremioCatalogRateLimiter = lazyLimiter(
   () => appConfig.rateLimits.stremioCatalog,
   'stremio-catalog'
 );
+
+// Bound HTTP fan-out separately. Each new shared lookup also consumes one
+// normal stream token, even if only one batch address is requested.
+export const batchStreamRateLimiter = lazyLimiter(() => ({
+  window: appConfig.rateLimits.stremioStream.window,
+  maxRequests: appConfig.rateLimits.stremioStream.maxRequests * batchIds.length,
+}), 'batch-stream');
+export const batchManifestRateLimiter = lazyLimiter(() => ({
+  window: appConfig.rateLimits.stremioManifest.window,
+  maxRequests: appConfig.rateLimits.stremioManifest.maxRequests * batchIds.length,
+}), 'batch-manifest');
 
 const stremioManifestRateLimiter = lazyLimiter(
   () => appConfig.rateLimits.stremioManifest,

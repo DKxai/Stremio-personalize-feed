@@ -1,3 +1,4 @@
+import { translationHandler } from './routes/stremio/translation.js';
 import express, { Express } from 'express';
 import {
   userApi,
@@ -75,6 +76,7 @@ import {
   internalMiddleware,
   stremioStreamRateLimiter,
   stremioManifestRateLimiter,
+  batchStreamRateLimiter, batchManifestRateLimiter,
   stremioMetaRateLimiter,
   stremioCatalogRateLimiter,
   stremioSubtitleRateLimiter,
@@ -89,6 +91,7 @@ import {
   createLogger,
   Env,
   VARIANT_PATH_ROUTE,
+  batches,
 } from '@aiostreams/core';
 import { StremioTransformer } from '@aiostreams/core';
 import { createResponse } from './utils/responses.js';
@@ -204,6 +207,7 @@ app.use(`/api/v${constants.API_VERSION}`, apiRouter);
 // Stremio Routes
 const stremioRouter = express.Router({ mergeParams: true });
 stremioRouter.use(corsMiddleware);
+stremioRouter.get('/ai-sub/:ticket.srt',stremioSubtitleRateLimiter,translationHandler);
 // Public routes - no auth needed
 stremioRouter.use('/manifest.json', stremioManifestRateLimiter, manifest);
 stremioRouter.use('/stream', stremioStreamRateLimiter, stream);
@@ -214,12 +218,26 @@ stremioRouter.use('/u', alias);
 // Protected routes with authentication
 const stremioAuthRouter = express.Router({ mergeParams: true });
 stremioAuthRouter.use(corsMiddleware);
-stremioAuthRouter.use('/manifest.json', stremioManifestRateLimiter);
-stremioAuthRouter.use('/stream', stremioStreamRateLimiter);
+stremioAuthRouter.use('/manifest.json', (req,res,next) =>
+  (res.locals.batch ? batchManifestRateLimiter : stremioManifestRateLimiter)(req,res,next));
+stremioAuthRouter.use('/stream', (req,res,next) =>
+  (res.locals.batch ? batchStreamRateLimiter : stremioStreamRateLimiter)(req,res,next));
 stremioAuthRouter.use('/meta', stremioMetaRateLimiter);
 stremioAuthRouter.use('/catalog', stremioCatalogRateLimiter);
 stremioAuthRouter.use('/subtitles', stremioSubtitleRateLimiter);
 stremioAuthRouter.use(userDataMiddleware);
+stremioAuthRouter.use(async (req,res,next)=>{
+  if (!req.userData || !app.locals.hasPersonal?.(req.userData.uuid)) return next();
+  if (res.locals.batch && res.locals.batch !== 'uhd') return next();
+  // Forward a narrow set of validated resources in process. Movie and series
+  // playback always stays in Studio, never round-trips through StreamBridge.
+  const path=req.path;
+  if (!/^\/catalog\/(movie|series|tv)\/pf-[a-z0-9-]+(?:\/[^/]+)?\.json$/.test(path) &&
+      !/^\/(meta|stream)\/tv\/pf-tv-[a-z0-9-]+\.json$/.test(path) &&
+      !/^\/(player|library)\/(movie|series)\/tt[0-9:%]+\/[^/]+\.json$/i.test(path)) return next();
+  const result=await app.locals.personalResource(path);
+  res.set('Cache-Control','private, no-store').status(result.status).json(result.body);
+});
 stremioAuthRouter.use('/manifest.json', manifest);
 stremioAuthRouter.use('/stream', stream);
 stremioAuthRouter.use('/configure', requireSessionIfAuthRequired, configure);
@@ -228,8 +246,20 @@ stremioAuthRouter.use('/catalog', catalog);
 stremioAuthRouter.use('/subtitles', subtitle);
 stremioAuthRouter.use('/addon_catalog', addonCatalog);
 
+// Dedicated addresses use the same authentication, variant resolution and
+// rate limits as a normal install. Never turn an invalid batch into a full list.
+const batchRouter = express.Router({ mergeParams: true });
+batchRouter.use((req, res, next) => {
+  const { batch } = req.params as { batch?: string };
+  if (!batch || !Object.hasOwn(batches, batch)) return void res.sendStatus(404);
+  res.locals.batch = batch;
+  next();
+});
+batchRouter.use(stremioAuthRouter);
 app.use('/stremio', stremioRouter); // For public routes
 
+app.use(`/stremio/:uuid/:encryptedPassword${VARIANT_PATH_ROUTE}/batch/:batch`, batchRouter);
+app.use('/stremio/:uuid/:encryptedPassword/batch/:batch', batchRouter);
 app.use(
   `/stremio/:uuid/:encryptedPassword${VARIANT_PATH_ROUTE}`,
   stremioAuthRouter

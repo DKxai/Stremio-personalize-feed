@@ -30,6 +30,7 @@ export interface AIOStreamsResponse<T> {
 }
 
 export interface AIOStreamsOptions {
+  streamPartition?: string;
   skipFailedAddons?: boolean;
   increasedManifestTimeout?: boolean;
   bypassManifestCache?: boolean;

@@ -7,6 +7,7 @@ export interface Config {
   sources?: Source[];
   sportsManifest?: string;
   sportsSources?: SportsSource[];
+  isAggregatedSport?:(url:string,type:string,id:string,name:string)=>boolean;
   sportsOrigins?: string[];
   port: number;
   host: string;

@@ -26,7 +26,7 @@
     "build": "prisma generate && tsc",
     "build:studio": "npm run build && node scripts/build-studio.mjs",
     "build:full": "npm run build && node scripts/build-studio.mjs --native",
-    "test:studio": "node --test tests/standalone.mjs",
+    "test:studio": "node --test --test-force-exit tests/standalone.mjs tests/studio-features.mjs",
     "typecheck": "prisma generate && tsc --noEmit",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate deploy",

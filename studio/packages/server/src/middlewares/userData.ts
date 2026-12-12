@@ -30,6 +30,8 @@ const VALID_RESOURCES = [
   'configure',
   'manifest',
   'streams',
+  'library',
+  'player',
 ];
 
 const RESOURCE_REGEX = new RegExp(`/(${VALID_RESOURCES.join('|')})`);

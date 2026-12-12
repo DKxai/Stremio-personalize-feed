@@ -11,6 +11,7 @@ export interface LinkedAccountConfig {
    * We created this session ourselves, so unlinking may sign it out.
    */
   mintedSession?: boolean;
+  progressive?: boolean;
   manifestUrls: string[];
 }
 
@@ -33,6 +34,8 @@ export interface LinkedAccount {
 
 /** Carries the decrypted credentials. Must never be serialised to a client. */
 export interface ResolvedLinkedAccount extends LinkedAccount {
+  /** Explicit opt-out for this push only. Never persisted. */
+  removeProgressive?: boolean;
   credentials: Record<string, string>;
 }
 

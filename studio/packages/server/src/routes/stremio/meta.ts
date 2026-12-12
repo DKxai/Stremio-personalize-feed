@@ -64,6 +64,12 @@ router.get(
           provideStreamData: true,
         }
       );
+      if (!transformed && req.app.locals.hasPersonal?.(req.userData.uuid) &&
+          ['movie','series'].includes(type) && /^tt[0-9]{7,10}$/.test(id)) {
+        const result=await req.app.locals.personalResource('/meta/'+type+'/'+id+'.json');
+        res.status(result.status).json(result.body);
+        return;
+      }
       if (!transformed) {
         res.status(404).json(
           createResponse({

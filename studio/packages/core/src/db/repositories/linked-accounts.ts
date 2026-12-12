@@ -45,6 +45,7 @@ function parseConfig(value: string): LinkedAccountConfig {
     return {
       instanceUrl: parsed.instanceUrl,
       mintedSession: parsed.mintedSession === true,
+      progressive: parsed.progressive === true,
       manifestUrls: Array.isArray(parsed.manifestUrls)
         ? parsed.manifestUrls
         : [],

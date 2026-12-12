@@ -36,6 +36,7 @@ import {
   makeUrlLogSafe,
   formatZodError,
   PossibleRecursiveRequestError,
+  RateLimitedError,
   appConfig,
   getTimeTakenSincePoint,
   RequestOptions,
@@ -532,7 +533,9 @@ export class Wrapper {
     extras?: string
   ): Promise<Subtitle[]> {
     const validator = (data: any): Subtitle[] => {
-      return this.validateArray(data.subtitles, SubtitleSchema, 'subtitles');
+      if (data?.subtitles == null) throw Error('Missing subtitle response');
+      return this.validateArray(data.subtitles, SubtitleSchema, 'subtitles')
+        .filter(s => s.lang.trim() && URL.canParse(s.url) && /^https?:\/\//i.test(s.url));
     };
 
     const subtitleTtl = resolveTtl(
@@ -540,10 +543,10 @@ export class Wrapper {
       this.addon.preset.type,
       this.manifestUrl
     );
-    return await this.makeResourceRequest(
+    const lookup = (extras: string | undefined, timeout: number, retry=false) => this.makeResourceRequest(
       'subtitles',
       { type, id, extras },
-      this.addon.timeout,
+      timeout,
       validator,
       subtitleTtl != -1 ? subtitlesCache : undefined,
       subtitleTtl,
@@ -554,8 +557,24 @@ export class Wrapper {
         headers: this.addon.headers,
         options: this.addon.preset.options,
         extras,
-      })
+      }),
+      undefined, retry
     );
+    const start = performance.now();
+    const retryEmpty = ['subdl', 'subsource', 'opensubtitles-v3-plus'].includes(this.addon.preset.type);
+    try {
+      const items = await lookup(extras, this.addon.timeout);
+      if (items.length || !retryEmpty) return items;
+    } catch (err) {
+      // Never repeat rejected credentials, rate limits, or recursive requests.
+      if (err instanceof RateLimitedError || err instanceof PossibleRecursiveRequestError ||
+        !(err instanceof Error) || !/^(Missing subtitle response|5\d\d -|fetch failed|No valid subtitles|subtitles is not an array)|ECONNRESET/.test(err.message)) throw err;
+    }
+    const left = Math.floor(this.addon.timeout - (performance.now() - start));
+    if (left < 400) return [];
+    // Retry once with the same episode ID. Some providers reject filename/hash extras.
+    if (!extras) await new Promise(resolve => setTimeout(resolve, 120));
+    return lookup(undefined, Math.min(1800, left - 120), true);
   }
 
   async getAddonCatalog(type: string, id: string): Promise<AddonCatalog[]> {
@@ -653,6 +672,7 @@ export class Wrapper {
     cacher?: Cache<string, T>;
     cacheKey: string;
     cacheTtl: number;
+    retry?: boolean;
     shouldCache?: (data: T) => boolean;
     bypassCache?: boolean;
     /** Set to true when the value came from the cache rather than upstream. */
@@ -676,6 +696,7 @@ export class Wrapper {
 
     if (cacher) {
       cached = await cacher.get(cacheKey);
+      if (resourceName === 'subtitles' && Array.isArray(cached) && !cached.length) cached = null;
       if (cached && !bypassCache) {
         logger.debug(
           { addon: this.getAddonName(this.addon), resource: resourceName },
@@ -702,7 +723,7 @@ export class Wrapper {
         appConfig.userLimits.timeouts.maxTimeout)
       : timeout;
     const requestPromise = DistributedLock.getInstance()
-      .withLock(cacheKey, processRequest, {
+      .withLock(options.retry ? 'subtitle-retry:' + cacheKey : cacheKey, processRequest, {
         timeout,
         ttl: maxRequestDuration + 1000,
         type: requestLockType(),
@@ -759,10 +780,12 @@ export class Wrapper {
     cacher: Cache<string, T> | undefined,
     cacheTtl: number,
     cacheKey?: string,
-    hit?: { fromCache: boolean }
+    hit?: { fromCache: boolean },
+    retry = false
   ) {
     const { type, id, extras } = params;
     const url = this.buildResourceUrl(resource, type, id, extras);
+    const requestTimeout = resource === 'subtitles' ? timeout : this.addon.timeout;
     const effectiveCacheKey = cacheKey || url;
     let doBackground = appConfig.resources.background.enabled && cacher;
 
@@ -781,7 +804,7 @@ export class Wrapper {
       const timeout = doBackground
         ? (appConfig.resources.background.timeout ??
           appConfig.userLimits.timeouts.maxTimeout)
-        : this.addon.timeout;
+        : requestTimeout;
       const res = await makeRequest(url, {
         timeout,
         signal: AbortSignal.any([signal, AbortSignal.timeout(timeout)]),
@@ -803,11 +826,12 @@ export class Wrapper {
         requestFn,
         timeout,
         resourceName: resource,
+        retry,
         cacher,
         cacheKey: effectiveCacheKey,
         cacheTtl,
         shouldCache: (data: T) =>
-          resource !== 'stream' || (Array.isArray(data) && data.length > 0),
+          (resource !== 'stream' && resource !== 'subtitles') || (Array.isArray(data) && data.length > 0),
         hit,
       });
       const count = this.resultCountOf(data);

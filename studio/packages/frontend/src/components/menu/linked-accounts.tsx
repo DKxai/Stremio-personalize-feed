@@ -41,7 +41,8 @@ import {
   linkAccount,
   probeLinkedAccount,
   pushLinkedAccount,
-  refreshPersonalFeed,
+  setProgressiveStreams,
+
   unlinkAccount,
   updateLinkedAccount,
   type LinkedAccount,
@@ -77,6 +78,7 @@ function isStale(
   currentFingerprint: string | null
 ): boolean {
   const urls = account.config?.manifestUrls ?? [];
+  if (account.config.progressive) return false;
   if (!currentUrl || !currentFingerprint || !account.lastPushedManifestHash) {
     return false;
   }
@@ -164,15 +166,21 @@ export function LinkedAccountsSection({
         {accounts?.filter(a=>a.platform==='stremio').map(a=>
           <div key={a.id} className="flex flex-wrap items-center justify-between gap-2">
             <span>{a.label} · {a.autoPush?'Cho phép tự đồng bộ':'Chỉ thủ công'}</span>
-            <Button intent="gray-outline" disabled={busyId!==null} onClick={async()=>{
-              if(!window.confirm('Làm mới Personal Feed đã cài trên '+a.label+'? Chỉ mục trùng đường dẫn hồ sơ này được cập nhật.'))return;
-              setBusyId(a.id);
-              try{
-                const result=await refreshPersonalFeed(credentials,a.id);
-                toast.success(result.changed?'Đã cập nhật Personal Feed. Mở lại Stremio để tải Home.':'Personal Feed đã mới nhất.');
-              }catch(e){toast.error(errorMessage(e,'Không cập nhật được Personal Feed.'));}
-              finally{setBusyId(null);}
-            }}>Cập nhật Personal Feed</Button>
+            {a.config.manifestUrls.length === 1 && (
+              <Button intent="gray-outline" disabled={busyId!==null} onClick={async () => {
+                const enable = !a.config.progressive;
+                const question = enable
+                  ? 'Cập nhật Studio và thêm 5 add-on nguồn vào ' + a.label + '? Mở All để xem từng nhóm ngay khi có kết quả. Chỉ mục đầu tiên chứa catalog và phụ đề.'
+                  : 'Gộp lại nguồn trên ' + a.label + ' và gỡ 5 add-on phụ của cấu hình này?';
+                if (!window.confirm(question)) return;
+                setBusyId(a.id);
+                try {
+                  await setProgressiveStreams(credentials, a.id, enable);
+                  toast.success(enable ? 'Đã bật. Mở lại Stremio và chọn All.' : 'Đã gộp nguồn.');
+                } catch(e) { toast.error(errorMessage(e,'Không cập nhật được Stremio.')); }
+                finally { setBusyId(null); void reload(); }
+              }}>{a.config.progressive ? 'Gộp lại nguồn' : 'Bật tải từng nguồn'}</Button>
+            )}
           </div>)}
       </div>}
       {isPending ? (

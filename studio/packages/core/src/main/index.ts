@@ -33,6 +33,7 @@ import {
   getStreams as _getStreams,
   getMeta as _getMeta,
   getMetaCandidates,
+  getAddonsForResource,
   getSubtitles as _getSubtitles,
   getAddonCatalog as _getAddonCatalog,
 } from './resources.js';
@@ -73,9 +74,14 @@ export class AIOStreams {
     };
   }
 
-  public async initialise(): Promise<AIOStreams> {
+  public async initialise(resource?: 'stream' | 'subtitles'): Promise<AIOStreams> {
     if (this.ctx.isInitialised) return this;
     await applyPresets(this.ctx);
+    if (resource) {
+      // A slow subtitle-only manifest must not hold up playback, or vice versa.
+      this.ctx.addons = this.ctx.addons.filter(a =>
+        !a.resources?.length || a.resources.includes(resource));
+    }
     await assignPublicIps(this.ctx);
     await fetchManifests(this.ctx);
     buildResources(this.ctx);
@@ -97,6 +103,42 @@ export class AIOStreams {
     preCaching: boolean = false
   ) {
     return _getStreams(this.ctx, id, type, preCaching);
+  }
+
+  /** Reuse manifest discovery, keeping per-provider filter state and caches separate. */
+  public streamProviders(type: string, id: string): AIOStreams[] {
+    this.checkInitialised();
+    const user = this.ctx.userData;
+    const addons = getAddonsForResource(this.ctx, 'stream', type, id);
+    // Conditional groups and preloading must continue to execute exactly once.
+    if (addons.length < 2 || (user.groups?.enabled !== false && user.groups?.groupings?.length) ||
+        user.preloadStreams?.enabled || user.precacheNextEpisode || (user.resultLimits?.global ?? Infinity) < 3)
+      return [this];
+    return addons.map(addon => {
+      const instanceId = addon.instanceId!;
+      const engine = new AIOStreams({
+        ...user,
+        dynamicAddonFetching: { enabled: false },
+      }, { ...this.ctx.options, streamPartition: addon.instanceId });
+      Object.assign(engine.ctx, {
+        isInitialised: true,
+        addons: [addon],
+        supportedResources: { [instanceId]: this.ctx.supportedResources[instanceId] },
+        manifests: this.ctx.manifests,
+      });
+      return engine;
+    });
+  }
+
+  public async rankStreams(streams: import('../db/schemas.js').ParsedStream[]) {
+    const context = this.ctx.streamContext;
+    if (!context) throw Error('Missing stream context');
+    const unique = await this.ctx.deduplicator.deduplicate(streams);
+    return this.ctx.sorter.sort(unique, context);
+  }
+
+  public limitStreams(streams: import('../db/schemas.js').ParsedStream[]) {
+    return this.ctx.limiter.limit(streams);
   }
 
   public async getCatalog(type: string, id: string, extras?: string) {
@@ -134,9 +176,13 @@ export class AIOStreams {
     return getMetaCandidates(this.ctx, type, id).length > 0;
   }
 
-  public getCatalogs(): Manifest['catalogs'] {
+  public getCatalogs(exclude?: (url:string,type:string,id:string,name:string)=>boolean): Manifest['catalogs'] {
     this.checkInitialised();
-    return this.ctx.finalCatalogs;
+    if(!exclude)return this.ctx.finalCatalogs;
+    return this.ctx.finalCatalogs.filter(c=>{
+      const addon=this.ctx.addons.find(a=>a.instanceId && c.id.startsWith(a.instanceId+'.'));
+      return !addon?.instanceId || !exclude(addon.manifestUrl,c.type,c.id.slice(addon.instanceId.length+1),c.name);
+    });
   }
 
   /** A catalog an addon declares, whether or not this configuration lists it. */

@@ -822,7 +822,41 @@ export interface InstallProps {
 }
 
 // Personal Hub · 2026-12-12. Directly bind the selected Studio configuration.
-import { PersonalFeedLink } from '@/app/configure/personal-feed';
+import { batches, batchIds, batchUrl } from '../../../../core/src/linked-accounts/progressive';
+import { personalProfile } from '@/lib/api';
+function PersonalCatalogs() {
+  const [ai,setAi]=React.useState({translate:false,aiReady:false});
+  const {uuid,password} = useUserData();
+  const [active,setActive]=React.useState<boolean>();
+  const [message,setMessage]=React.useState('');
+  React.useEffect(()=>{
+    let ignore=false;
+    setActive(undefined);
+    if(uuid)void personalProfile({uuid,password}).then(r=>{if(!ignore){setActive(r.enabled);setAi(r);}}).catch(()=>{});
+    return ()=>{ignore=true;};
+  },[uuid,password]);
+  if(!uuid||active===undefined)return null;
+  return <div className="space-y-2 rounded-lg border border-gray-700 p-3 text-sm">
+    <strong>Dành cho bạn · Live Sport · Replay</strong>
+    <p className="text-gray-400">Hồ sơ được chọn sẽ có các catalog cá nhân, thư viện và thể thao ngay trong Studio. Chỉ bật cho hồ sơ riêng của bạn.</p>
+    <Button intent="gray-outline" onClick={async()=>{
+      try {
+        const result=await personalProfile({uuid,password},!active);
+        setActive(result.enabled);setAi(result);
+        setMessage('Đã cập nhật. Đồng bộ Studio trong Linked accounts để làm mới danh mục.');
+      }catch{setMessage('Cần đăng nhập quản trị Studio.');}
+    }}>{active?'Tắt catalog cá nhân':'Bật catalog cá nhân'}</Button>
+    {active && <div className="space-y-2">
+      <strong>Phụ đề tiếng Việt bằng AI</strong>
+      <p className="text-gray-400">Khi thiếu bản Việt, Studio có thể dịch phụ đề sẵn có. Mở bản AI sẽ gửi lời thoại đến OpenAI và phát sinh phí API. Trình phát có thể tự chọn bản này.</p>
+      {ai.aiReady ? <Button intent="gray-outline" onClick={async()=>{
+        try{setAi(await personalProfile({uuid,password},undefined,!ai.translate));setMessage('Đã cập nhật phụ đề.');}
+        catch{setMessage('Không lưu được tùy chọn dịch.');}
+      }}>{ai.translate?'Tắt dịch AI':'Bật dịch AI'}</Button> : <p>Chưa thiết lập STUDIO_AI_SUBTITLE_KEY trên máy chủ.</p>}
+    </div>}
+    <p role="status">{message}</p>
+  </div>;
+}
 export function StremioInstall({
   encodedManifest,
   manifestUrl,
@@ -901,7 +935,17 @@ export function StremioInstall({
               ' Your alias stands in for the UUID and password; the long URL still works.'}
           </p>
           <CompatibleClientLogos />
-          <PersonalFeedLink manifest={manifestUrl} />
+          {manifestUrl && <details className="rounded-lg border border-gray-700 p-3 text-sm">
+            <summary className="cursor-pointer font-medium">Tải từng nguồn trong Stremio</summary>
+            <p className="my-2 text-gray-400">Lưu cấu hình rồi chọn Bật tải từng nguồn trong Linked accounts. Nếu cài thủ công, gỡ bản gộp và cài đủ 6 mục theo thứ tự dưới đây. Chọn All để xem kết quả.</p>
+            <div className="grid grid-cols-2 gap-2">
+              {batchIds.map((b,i) => <Button key={b} intent="gray-outline"
+                onClick={() => window.open(batchUrl(manifestUrl,b).replace(/^https?:/, 'stremio:'))}>
+                {i+1}. {batches[b]}
+              </Button>)}
+            </div>
+          </details>}
+          <PersonalCatalogs />
         </div>
       </div>
     </div>

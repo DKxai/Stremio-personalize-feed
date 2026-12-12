@@ -659,6 +659,7 @@ export interface LinkedAccount {
   config: {
     instanceUrl?: string;
     mintedSession?: boolean;
+    progressive?: boolean;
     manifestUrls: string[];
   };
   autoPush: boolean;
@@ -758,6 +759,18 @@ export async function refreshPersonalFeed(credentials:Credentials,id:string){
 export async function syncChangedAccounts(credentials:Credentials){
   return api<(LinkedAccountPushAllResult & {unchanged?:boolean})[]>('POST /linked-accounts/sync',authed(credentials));
 }
+export async function personalProfile(credentials: Credentials, enabled?: boolean,translate?:boolean) {
+  return api<{enabled:boolean;translate:boolean;aiReady:boolean}>('POST /linked-accounts/personal', {
+    ...authed(credentials), body: { enabled,translate },
+  });
+}
+
+export async function setProgressiveStreams(credentials: Credentials, id: string, enabled: boolean) {
+  return api<LinkedAccountPushResult>(`POST /linked-accounts/${id}/progressive`, {
+    ...authed(credentials), body: { enabled },
+  });
+}
+
 export async function pushLinkedAccount(credentials: Credentials, id: string) {
   return api<LinkedAccountPushResult>(
     `POST /linked-accounts/${id}/push`,

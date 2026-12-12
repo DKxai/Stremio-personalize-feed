@@ -1,4 +1,4 @@
-import {SportsEditor} from './sports-editor';
+import { SportsEditor, sportNames } from './sports-editor';
 import React, { useEffect, useState, useRef } from 'react';
 import {
   BiChevronLeft,
@@ -10,7 +10,8 @@ import {
 import { Button } from '@aiostreams/ui/button';
 
 type Film = {
-  streamCount?:number;
+  streamCount?: number;
+  providers?: string[];
   id: string;
   type: string;
   name: string;
@@ -32,7 +33,14 @@ type Library = {
   catalogs: { id: string; name: string }[];
 };
 type Sports = {
-  sources: {name:string;verified:number;failed:boolean}[];
+  sources: {
+    name: string;
+    candidates: number;
+    verified: number;
+    failed: boolean;
+    replayCount: number;
+    replayFailed: boolean;
+  }[];
   live: Film[];
   replays: Film[];
   blockedHosts: string[];
@@ -94,7 +102,7 @@ async function api<T>(
   path: string,
   method = 'GET',
   payload?: unknown,
-  signal?: AbortSignal,
+  signal?: AbortSignal
 ): Promise<T> {
   const res = await fetch(path, {
     method,
@@ -109,55 +117,9 @@ async function api<T>(
     throw Error(
       res.status === 503
         ? 'Chưa tải được dữ liệu. Kiểm tra cấu hình TMDB.'
-        : 'Không thể thực hiện. Kiểm tra cấu hình và thử lại.',
+        : 'Không thể thực hiện. Kiểm tra cấu hình và thử lại.'
     );
   return res.json();
-}
-
-export function PersonalFeedLink({ manifest }: { manifest: string }) {
-  const [message, setMessage] = useState('');
-  const [busy, start] = useState(false);
-  const link = async () => {
-    start(true);
-    try {
-      const url = new URL(manifest);
-      if (url.origin !== location.origin) throw Error();
-      const variants = url.searchParams.get('v');
-      if (variants) {
-        url.pathname = url.pathname.replace(
-          /\/manifest\.json$/,
-          '/v/' + variants + '/manifest.json',
-        );
-        url.search = '';
-      }
-      await api(await session(), '/api/hub/connection', 'PUT', {
-        kind: 'studio',
-        manifest: url.href,
-      });
-      setMessage('Đã liên kết. Cài Personal Feed từ mục Dành cho bạn.');
-    } catch {
-      setMessage(
-        'Hãy lưu cấu hình trên Studio này và đăng nhập bằng tài khoản quản trị.',
-      );
-    } finally {
-      start(false);
-    }
-  };
-  return (
-    <div className="space-y-2">
-      <Button
-        intent="gray-outline"
-        disabled={!manifest}
-        loading={busy}
-        onClick={link}
-      >
-        Link to Personal Feed
-      </Button>
-      <p role="status" className="text-sm">
-        {message}
-      </p>
-    </div>
-  );
 }
 
 const seriesOnly = ['tv-shows', 'gameshow'];
@@ -199,6 +161,8 @@ export function PersonalFeed({
   const [sports, setSports] = useState<Sports>();
   const [group, setGroup] = useState('');
   const [timings, setTimings] = useState<Timings>();
+  const [provider, setProvider] = useState('');
+  const [sportTerm, setSportTerm] = useState('');
   const [connected, setConnected] = useState(false);
   const [link, setLink] = useState('');
   useEffect(() => {
@@ -210,14 +174,14 @@ export function PersonalFeed({
         const [lib, data, hub] = await Promise.all([
           request<Library>('/api/library'),
           request<{ profile: Profile }>('/api/profile'),
-          request<{ sports?: object }>('/api/hub'),
+          request<{ sports?: object; channelCount?: number }>('/api/hub'),
         ]);
         if (ac.signal.aborted) return;
         setProfile(data.profile);
         setGenre(data.profile.genres);
         setRegion(data.profile.region);
         setLibrary(lib);
-        setConnected(Boolean(hub.sports));
+        setConnected(Boolean(hub.sports || hub.channelCount));
         setToken(key);
       })
       .catch((e) => {
@@ -254,8 +218,8 @@ export function PersonalFeed({
         setTimings(await read<Timings>('/api/performance'));
       else if (connected) {
         setSports(undefined);
-        const data=await read<Sports>('/api/hub/sports');
-        if(!ac.signal.aborted)setSports(data);
+        const data = await read<Sports>('/api/hub/sports');
+        if (!ac.signal.aborted) setSports(data);
       }
     }
     load()
@@ -285,7 +249,7 @@ export function PersonalFeed({
         token,
         '/api/interactions',
         'POST',
-        { mediaId: film.id, kind },
+        { mediaId: film.id, kind }
       );
       setProfile(data.profile);
       const updated = data.profile;
@@ -311,7 +275,7 @@ export function PersonalFeed({
         token,
         '/api/profile',
         'PUT',
-        { genres: genre, region, favorites: profile?.favorites },
+        { genres: genre, region, favorites: profile?.favorites }
       );
       setProfile(data.profile);
       reload((v) => v + 1);
@@ -320,7 +284,7 @@ export function PersonalFeed({
     perform(async () => {
       const data = await api<{ metas: Film[] }>(
         token,
-        path + (query ? '&' : '/') + 'skip=' + offset.current + '.json',
+        path + (query ? '&' : '/') + 'skip=' + offset.current + '.json'
       );
       const ids = new Set(films.map((f) => f.id));
       const extra = data.metas.filter((f) => !ids.has(f.id));
@@ -346,7 +310,7 @@ export function PersonalFeed({
           void next();
         }
       },
-      { rootMargin: '500px 0px' },
+      { rootMargin: '500px 0px' }
     );
     observer.observe(el);
     return () => observer.disconnect();
@@ -427,7 +391,10 @@ export function PersonalFeed({
                 disabled={busy}
                 className={style(type === t)}
                 onClick={() => {
-                  if ((t === 'movie' && seriesOnly.includes(row)) || (t==='series' && row==='cinema'))
+                  if (
+                    (t === 'movie' && seriesOnly.includes(row)) ||
+                    (t === 'series' && row === 'cinema')
+                  )
                     setRow('recommended');
                   setType(t);
                 }}
@@ -451,7 +418,9 @@ export function PersonalFeed({
                 .filter(
                   (c) =>
                     !['languages', 'origins', 'library'].includes(c.id) &&
-                    (type === 'series' ? c.id!=='cinema' : !seriesOnly.includes(c.id)),
+                    (type === 'series'
+                      ? c.id !== 'cinema'
+                      : !seriesOnly.includes(c.id))
                 )
                 .map((c) => (
                   <option key={c.id} value={c.id}>
@@ -459,14 +428,6 @@ export function PersonalFeed({
                   </option>
                 ))}
             </select>
-            <a
-              className={style(false)}
-              href={
-                'stremio://' + location.host + '/' + token + '/manifest.json'
-              }
-            >
-              Cài Personal Feed
-            </a>
           </div>
           <details className={panel} open={!profile.genres.length}>
             <summary className="cursor-pointer font-medium">
@@ -484,7 +445,7 @@ export function PersonalFeed({
                     setGenre(
                       genre.includes(g)
                         ? genre.filter((x) => x !== g)
-                        : [...genre, g],
+                        : [...genre, g]
                     )
                   }
                 >
@@ -506,12 +467,14 @@ export function PersonalFeed({
               <Button rounded disabled={busy || !genre.length} onClick={save}>
                 Lưu sở thích
               </Button>
-              <a className={style(false)} href="/configure?page=preferences">
-                Tùy chọn khác
-              </a>
             </div>
           </details>
-          {!query && row==='cinema' && <p className="text-sm text-gray-300">Phim khởi chiếu tại {profile.region} trong 6 tuần gần nhất theo TMDB. Lịch từng rạp có thể khác.</p>}
+          {!query && row === 'cinema' && (
+            <p className="text-sm text-gray-300">
+              Phim khởi chiếu tại {profile.region} trong 6 tuần gần nhất theo
+              TMDB. Lịch từng rạp có thể khác.
+            </p>
+          )}
           {library.source === 'fixtures' && (
             <p className="text-sm text-[--muted]">Đang xem dữ liệu mẫu.</p>
           )}
@@ -546,7 +509,7 @@ export function PersonalFeed({
                     onClick={() =>
                       change(
                         item,
-                        profile.likes.includes(item.id) ? 'unlike' : 'like',
+                        profile.likes.includes(item.id) ? 'unlike' : 'like'
                       )
                     }
                   >
@@ -566,7 +529,7 @@ export function PersonalFeed({
                         item,
                         profile.watched.includes(item.id)
                           ? 'unwatched'
-                          : 'watched',
+                          : 'watched'
                       )
                     }
                   >
@@ -590,7 +553,7 @@ export function PersonalFeed({
                     onClick={() =>
                       change(
                         item,
-                        profile.saved.includes(item.id) ? 'unsave' : 'save',
+                        profile.saved.includes(item.id) ? 'unsave' : 'save'
                       )
                     }
                   >
@@ -611,24 +574,21 @@ export function PersonalFeed({
       )}
       {view === 'sports' && token && (
         <>
-          <SportsEditor onSaved={()=>{
-            setSports(undefined);
-            void api<{sports?:object}>(token,'/api/hub').then(hub=>{
-              setConnected(Boolean(hub.sports));
-              reload(v=>v+1);
-            }).catch(e=>setError(message(e)));
-          }}/>
-          <section className={panel}>
-            <div className="text-lg font-semibold">Kênh thể thao chính thức</div>
-            <div className="flex flex-wrap gap-2">
-              {[
-                ['F1 TV','https://f1tv.formula1.com/'],
-                ['Đài phát F1 theo quốc gia','https://www.formula1.com/en/information/f1-broadcast-information.45y3LNsT1D6VoK0ZmX8ciJ'],
-                ['UEFA.tv','https://www.uefa.tv/'],
-              ].map(([name,url])=><a key={name} href={url} className={style(false)} target="_blank" rel="noopener noreferrer">{name}</a>)}
-            </div>
-            <p className="text-sm text-gray-400">Mở trang của nhà cung cấp. Quyền xem tùy khu vực và gói đăng ký.</p>
-          </section>
+          <SportsEditor
+            onSaved={() => {
+              setSports(undefined);
+              setProvider('');
+              void api<{ sports?: object; channelCount?: number }>(
+                token,
+                '/api/hub'
+              )
+                .then((hub) => {
+                  setConnected(Boolean(hub.sports || hub.channelCount));
+                  reload((v) => v + 1);
+                })
+                .catch((e) => setError(message(e)));
+            }}
+          />
           <details className={panel} open={!connected}>
             <summary className="cursor-pointer">Sports Streams</summary>
             <input
@@ -650,19 +610,46 @@ export function PersonalFeed({
                     manifest: link.trim(),
                   });
                   setLink('');
-                  setConnected(Boolean((await api<{sports?:object}>(token,'/api/hub')).sports));
+                  setConnected(
+                    Boolean(
+                      (
+                        await api<{ sports?: object; channelCount?: number }>(
+                          token,
+                          '/api/hub'
+                        )
+                      ).sports
+                    )
+                  );
                   reload((v) => v + 1);
                 })
               }
             >
-              Kết nối
+              Lưu Sports Streams
             </Button>
-            <a href="/configure?page=live" className="ml-3 text-sm underline">
-              Quản lý
-            </a>
+            <Button
+              disabled={busy}
+              intent="gray-outline"
+              onClick={() =>
+                perform(async () => {
+                  await api(token, '/api/hub/connection', 'PUT', {
+                    kind: 'sports',
+                    manifest: null,
+                  });
+                  const status = await api<{
+                    sports?: object;
+                    channelCount?: number;
+                  }>(token, '/api/hub');
+                  setConnected(Boolean(status.sports || status.channelCount));
+                  setSports(undefined);
+                  reload((v) => v + 1);
+                })
+              }
+            >
+              Gỡ Sports Streams
+            </Button>
           </details>
           <div className="flex flex-wrap gap-2">
-            {['', 'F1', 'Bóng đá', 'Khác'].map((g) => (
+            {['', ...sportNames].map((g) => (
               <button
                 key={g}
                 className={style(group === g)}
@@ -672,13 +659,54 @@ export function PersonalFeed({
               </button>
             ))}
           </div>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <input
+              aria-label="Tìm sự kiện"
+              className="rounded-xl bg-gray-900 p-3"
+              value={sportTerm}
+              placeholder="Tìm giải, đội hoặc chặng đua"
+              onChange={(e) => setSportTerm(e.target.value)}
+            />
+            <select
+              aria-label="Lọc add-on"
+              className="rounded-xl bg-gray-900 p-3"
+              value={provider}
+              onChange={(e) => setProvider(e.target.value)}
+            >
+              <option value="">Tất cả nguồn</option>
+              {[
+                ...new Set([
+                  ...(sports?.sources.map((s) => s.name) ?? []),
+                  'Kênh riêng',
+                ]),
+              ].map((name) => (
+                <option key={name}>{name}</option>
+              ))}
+            </select>
+          </div>
           {sports && (
             <>
-              <div className="flex flex-wrap gap-2">{sports.sources.map((source,i)=>
-                <span key={i} className={style(source.verified>0)}>{source.name} · {source.failed?'Lỗi nguồn':source.verified+' live'}</span>)}</div>
+              <div className="flex flex-wrap gap-2">
+                {sports.sources.map((source, i) => (
+                  <span
+                    key={i}
+                    className={style(
+                      source.candidates + source.replayCount > 0
+                    )}
+                  >
+                    {source.name} ·{' '}
+                    {source.failed ? 'Lỗi Live' : source.candidates + ' live'} ·{' '}
+                    {source.replayFailed
+                      ? 'Lỗi Replay'
+                      : source.replayCount + ' replay'}
+                  </span>
+                ))}
+              </div>
               {sports.failed && <p>Không tải được lịch live.</p>}
               {sports.setupRequired && (
-                <p>Cần kiểm tra lại manifest Sports Streams.</p>
+                <p>
+                  Có nguồn yêu cầu cấu hình. Kiểm tra manifest của add-on đó.
+                </p>
               )}
               {sports.blockedHosts.length > 0 && (
                 <p className="break-all">
@@ -687,12 +715,18 @@ export function PersonalFeed({
               )}
               {(['live', 'replays'] as const).map((k) => {
                 const selected = sports[k].filter(
-                  (i) => !group || i.description?.endsWith(' · ' + group),
+                  (i) =>
+                    (!group || i.description?.endsWith(' · ' + group)) &&
+                    (!provider ||
+                      (i.providers ?? ['Kênh riêng']).includes(provider)) &&
+                    i.name
+                      .toLocaleLowerCase()
+                      .includes(sportTerm.trim().toLocaleLowerCase())
                 );
                 return (
                   <section key={k} className={panel}>
                     <h2 className="font-semibold">
-                      {k === 'live' ? 'Đang trực tiếp' : 'Xem lại'}
+                      {k === 'live' ? 'Live Sport' : 'Replay'}
                     </h2>
                     {selected.map((i) => (
                       <a
@@ -701,7 +735,9 @@ export function PersonalFeed({
                         className="block border-t border-[--border] pt-3"
                       >
                         {i.name}
-                        {k==='live' && <span className="block text-xs text-gray-400">{i.streamCount} luồng đã kiểm tra</span>}
+                        <span className="block text-xs text-gray-400">
+                          {i.providers?.join(' · ') || 'Kênh riêng'}
+                        </span>
                       </a>
                     ))}
                     {!selected.length && (
@@ -729,9 +765,6 @@ export function PersonalFeed({
               </span>
             </div>
           ))}
-          <a className="block underline" href="/configure?page=performance">
-            Xem từng nguồn
-          </a>
         </section>
       )}
     </main>

@@ -5,7 +5,7 @@ import { Readable } from 'node:stream';
 import type { PrismaClient } from '@prisma/client';
 import { key, open, seal } from './connections.js';
 import { httpUrl, type Channel } from './stream.js';
-import { parseSportsSources, type SportsSource } from './sports.js';
+import { checkedGroups, parseSportsSources, type SportsSource } from './sports.js';
 import type { Config } from '../config.js';
 
 // Web-configured add-ons are untrusted. Pin the validated IPv4 to the TLS
@@ -83,6 +83,7 @@ type Row = {
   labels?: string[];
   links?: { slot?: number; value: string; label?: string }[];
   origins?: string[];
+  includeGroups?: string[];
   live?: string;
   replay?: string;
   type?: string;
@@ -92,6 +93,7 @@ type Row = {
 type State = {
   revision: number;
   primaryEnabled: boolean;
+  primaryGroups?: string[];
   origins: string[];
   rows: Row[];
 };
@@ -110,7 +112,7 @@ function origins(list: string[]) {
 function normalize(input: State, current: State): State {
   if (
     !Array.isArray(input.rows) ||
-    input.rows.length > 103 ||
+    input.rows.length > 108 ||
     typeof input.primaryEnabled !== 'boolean'
   )
     throw Error();
@@ -159,6 +161,7 @@ function normalize(input: State, current: State): State {
       return {
         ...base,
         type: row.type,
+        includeGroups: checkedGroups(row.includeGroups),
         live: row.live,
         replay: row.replay || undefined,
         origins: origins(row.origins ?? []),
@@ -184,6 +187,7 @@ function normalize(input: State, current: State): State {
   return {
     revision: current.revision + 1,
     primaryEnabled: input.primaryEnabled,
+    primaryGroups: checkedGroups(input.primaryGroups),
     origins: origins(input.origins),
     rows,
   };
@@ -213,6 +217,7 @@ export function webSports(state: State) {
   return {
     channels,
     primaryEnabled: state.primaryEnabled,
+    primaryGroups: state.primaryGroups,
     origins: state.origins,
     sources: addons(active),
   };
@@ -251,6 +256,7 @@ export async function sportsEditor(
         replay: s.replay,
         origins: s.origins,
         type: s.type,
+        includeGroups:s.includeGroups,
       })),
     ],
   };

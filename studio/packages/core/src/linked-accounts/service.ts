@@ -108,6 +108,8 @@ export class LinkedAccountService {
             ),
           };
 
+    if (config?.progressive && JSON.stringify(config.manifestUrls) !== JSON.stringify(existing.config.manifestUrls))
+      throw new APIError(ErrorCode.BAD_REQUEST,400,'Hãy tắt tải từng nguồn trước khi đổi cấu hình đồng bộ.');
     const updated = await LinkedAccountRepository.update(uuid, id, {
       label: patch.label?.trim().slice(0, 64) || undefined,
       autoPush: patch.autoPush,
@@ -147,7 +149,7 @@ export class LinkedAccountService {
     return refreshInstalledFeed(account.credentials.authKey,appConfig.bootstrap.baseUrl+'/'+token+'/manifest.json',manifest);
   }
 
-  static async push(uuid: string, id: string, changedOnly=false): Promise<PushResult> {
+  static async push(uuid: string, id: string, changedOnly=false, progressive?: boolean): Promise<PushResult> {
     assertEnabled();
     const account = await LinkedAccountRepository.resolve(uuid, id);
     if (!account) notFound();
@@ -155,18 +157,23 @@ export class LinkedAccountService {
     // Re-validated on every push: a password change rotates the encrypted
     // password in the URL, and an alias can be reassigned.
     const urls = await assertOwnManifestUrls(account.config.manifestUrls, uuid);
+    if (progressive !== undefined && (account.platform !== 'stremio' || urls.length !== 1))
+      throw new APIError(ErrorCode.BAD_REQUEST,400,'Chọn đúng một cấu hình Stremio để tải từng nguồn.');
+    const mode = progressive ?? account.config.progressive;
+    const config = { ...account.config, progressive: mode };
 
     try {
       // Fetched here rather than in each driver: Stremio needs the manifest to
       // store, and the fingerprint has to describe exactly what was pushed.
       const manifests = await fetchManifests(urls);
-      const fingerprint=manifestSetFingerprint(manifests.map(m=>m.manifest));
+      const fingerprint=(mode ? 'batch-' : '') + manifestSetFingerprint(manifests.map(m=>m.manifest));
       if(changedOnly && (!account.autoPush || (account.lastStatus==='ok' && account.lastPushedManifestHash===fingerprint)))
         return {outcomes:[]};
       const result = await getPlatform(account.platform).push(
-        account,
+        { ...account, config, removeProgressive: progressive === false },
         manifests
       );
+      if (progressive !== undefined) await LinkedAccountRepository.update(uuid,id,{config});
       await LinkedAccountRepository.recordPush(uuid, id, {
         status: 'ok',
         manifestHash: fingerprint,
