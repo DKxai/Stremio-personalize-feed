@@ -154,6 +154,7 @@ function PageList({
   changed: ReadonlySet<PageId>;
 }) {
   const { pages, setPage } = useMenu();
+  const {status}=useStatus();
   const groups = PAGE_GROUPS.map((group) => ({
     label: group.label,
     items: group.pages
@@ -167,13 +168,14 @@ function PageList({
   }));
   return (
     <NavList
-      groups={[...groups, {label:'Personal Hub', items:[
+      groups={[...groups, {label:'Personal Hub · '+(status?.commit?.slice(0,7) || 'Studio'), items:[
+        {id:'personal-catalogs',title:'Catalog cá nhân trong Studio',icon:BiCollection},
         {id:'feed',title:'Dành cho bạn',icon:BiHeart},
         {id:'sports',title:'Live & Replay',icon:BiTv},
         {id:'monitor',title:'Performance',icon:BiBarChartAlt2},
       ]}]}
       current={current}
-      onOpen={(page) => ['feed','sports','monitor'].includes(page) ? personal(page) : setPage(page as PageId)}
+      onOpen={(page) => page==='personal-catalogs'?setPage('catalogs'):['feed','sports','monitor'].includes(page) ? personal(page) : setPage(page as PageId)}
       variant={variant}
     />
   );

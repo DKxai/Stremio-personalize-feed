@@ -174,6 +174,20 @@ router.get('/', async (req, res, next) => {
   );
 });
 
+// A successful same-origin admin save is also proof of control for a sole
+// configuration. If several exist, only the explicit profile picker can bind.
+async function initialisePersonal(req: Request, uuid: string) {
+  if (!req.app.locals.selectPersonal || !req.user ||
+      req.get('origin') !== req.app.locals.personalOrigin ||
+      !sessionHasPermission(req.user, Permission.Admin)) return;
+  try {
+    if (await UserRepository.getUserCount() === 1)
+      await req.app.locals.selectPersonal(uuid, undefined, undefined, true);
+  } catch {
+    logger.warn('Saved configuration but could not initialise personal catalogs');
+  }
+}
+
 // new user creation
 router.post('/', userCreateRateLimiter, async (req, res, next) => {
   const { config, password } = req.body;
@@ -209,6 +223,7 @@ router.post('/', userCreateRateLimiter, async (req, res, next) => {
       config,
       password
     );
+    await initialisePersonal(req, uuid);
     res.status(201).json(
       createResponse({
         success: true,
@@ -279,6 +294,7 @@ router.put('/', async (req, res, next) => {
     config.uuid = uuid;
     injectAccessKey(req, config);
     const updatedUser = await UserRepository.updateUser(uuid, password, config);
+    await initialisePersonal(req, uuid);
     req.app.locals.onConfigSaved?.();
     syncTrackersAfterSave(req, uuid, password);
     res.status(200).json(

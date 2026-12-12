@@ -23,6 +23,8 @@ import {
   installPrivateAddressGuard,
   closeDb,
   UserRepository,
+  ConfigProfileRepository,
+  decryptString,
   logStartupInfo,
   Cache,
   sharedBackend,
@@ -543,6 +545,11 @@ export async function start(dispatch?: (req: IncomingMessage, res: ServerRespons
       )
       .catch((error) => logger.warn('Failed to alias proxied nzbs:', error));
     await initialiseAuth();
+    if (app.locals.restorePersonal) {
+      await app.locals.restorePersonal(UserRepository, ConfigProfileRepository, decryptString).catch(() => {
+        logger.warn('Could not restore Personal catalogs. Open the Stremio settings to select a profile.');
+      });
+    }
     await sharedBackend().start();
     startAnalytics();
     // Started now rather than on first use: a program that can't run shows at

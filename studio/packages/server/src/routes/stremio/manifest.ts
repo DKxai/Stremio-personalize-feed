@@ -97,6 +97,12 @@ router.get(
           ...personal.catalogs,
           ...base.catalogs.filter((c) => !c.id.startsWith('pf-')),
         ];
+        // One unrestricted catalog capability covers both Studio and the
+        // embedded rows. Some clients only consider the first resource by name.
+        base.resources = base.resources.filter(
+          (r) => (typeof r === 'string' ? r : r.name) !== 'catalog'
+        );
+        base.resources.unshift('catalog');
         for (const resource of personal.resources) {
           // The feed advertises an optional movie bridge. Ignore it to avoid
           // registering a second movie playback path or a recursive lookup.
@@ -126,13 +132,7 @@ router.get(
                   idPrefixes: ['tt'],
                 });
             }
-          } else if (resource === 'catalog') {
-            base.resources.push({
-              name: 'catalog',
-              types: personal.types,
-              idPrefixes: ['pf-'],
-            });
-          } else base.resources.push(resource);
+          } else if (resource !== 'catalog') base.resources.push(resource);
         }
       }
       res

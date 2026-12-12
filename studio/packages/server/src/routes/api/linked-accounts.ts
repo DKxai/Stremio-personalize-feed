@@ -168,8 +168,17 @@ router.post('/personal',requireAdmin,handle(async(req,uuid)=>{
   const {personalOrigin,selectPersonal}=req.app.locals;
   if(!personalOrigin||req.get('origin')!==personalOrigin||!selectPersonal)
     throw new APIError(constants.ErrorCode.FORBIDDEN,403,'Studio owner required');
-  const {enabled,translate}=parse(z.object({enabled:z.boolean().optional(),translate:z.boolean().optional()}),req.body);
-  return selectPersonal(uuid,enabled,translate);
+  const {enabled,translate,initialise}=parse(z.object({
+    enabled:z.boolean().optional(),translate:z.boolean().optional(),initialise:z.boolean().optional()
+  }),req.body);
+  const auto=initialise===true && enabled===undefined && translate===undefined &&
+    await UserRepository.getUserCount()===1;
+  const state=await selectPersonal(uuid,enabled,translate,auto);
+  if(!state.enabled)return {...state,catalogs:[]};
+  const manifest=await req.app.locals.personalManifest();
+  return {...state,catalogs:manifest.catalogs.map((c:{type:string;id:string;name:string})=>({
+    type:c.type,id:c.id,name:c.name
+  }))};
 }));
 
 router.post('/sync',handle(async (_req,uuid)=>LinkedAccountService.pushAll(uuid,true)));

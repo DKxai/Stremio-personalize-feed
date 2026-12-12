@@ -42,6 +42,7 @@ import {
   useSaveInstall,
 } from '@/components/menu/save-install';
 import { AppPreview } from '@/components/menu/app-preview';
+import { PersonalCatalogs } from '@/components/menu/personal-catalogs';
 import { LinkedAccountsSection } from '@/components/menu/linked-accounts';
 import { ProfileCard } from '@/components/menu/profile-card';
 import { ProfileList } from '@/components/menu/profiles/profile-list';
@@ -141,6 +142,7 @@ function CatalogsPage() {
   const { catalogs } = useAddonsSections({ catalogsShown: true });
   return (
     <>
+      <PersonalCatalogs />
       <Group title="Catalogs">{catalogs}</Group>
       <Group title="Posters">
         <PosterServices />

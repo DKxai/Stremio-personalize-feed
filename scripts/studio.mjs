@@ -101,8 +101,8 @@ export async function standalone(databasePath) {
     if (result.statusCode !== 200) throw Error('Personal Feed unavailable');
     return result.json();
   };
-  // Only the configuration explicitly selected by the admin may read the
-  // personal library. A Stremio manifest must never contain the owner token.
+  // Keep a single owner binding. Never infer ownership from a Stremio
+  // manifest request. A public install link alone cannot claim the library.
   const where = {userId_kind:{userId:owner.id,kind:'embedded-profile'}};
   const signature = uuid => createHmac('sha256',token).update('studio:'+uuid).digest('hex');
   let selected = (await db.hubConnection.findUnique({where}))?.ciphertext;
@@ -110,23 +110,48 @@ export async function standalone(databasePath) {
   const aiWhere = {userId_kind:{userId:owner.id,kind:'embedded-translation'}};
   let translator=(await db.hubConnection.findUnique({where:aiWhere}))?.ciphertext;
   studio.locals.hasTranslation = uuid => studio.locals.hasPersonal(uuid) && translator === signature(uuid) && !!process.env.STUDIO_AI_SUBTITLE_KEY;
-  studio.locals.selectPersonal = async (uuid, enabled, translate) => {
-    const ciphertext = signature(uuid);
-    if (enabled === true) {
-      await db.hubConnection.upsert({where,create:{...where.userId_kind,ciphertext},update:{ciphertext}});
-      selected=ciphertext;
-    } else if(enabled === false && selected===ciphertext) {
-      await db.hubConnection.deleteMany({where:{...where.userId_kind,ciphertext}});
-      selected=undefined;
-    }
-    if(translate===true && studio.locals.hasPersonal(uuid) && process.env.STUDIO_AI_SUBTITLE_KEY) {
-      await db.hubConnection.upsert({where:aiWhere,create:{...aiWhere.userId_kind,ciphertext},update:{ciphertext}});
-      translator=ciphertext;
-    } else if ((enabled===false || translate===false) && translator===ciphertext) {
-      await db.hubConnection.deleteMany({where:{...aiWhere.userId_kind,ciphertext}});
-      translator=undefined;
-    }
-    return {enabled:studio.locals.hasPersonal(uuid),translate:studio.locals.hasTranslation(uuid),aiReady:Boolean(process.env.STUDIO_AI_SUBTITLE_KEY)};
+  const disabled='disabled';
+  const storeChoice=(target,ciphertext)=>db.hubConnection.upsert({
+    where:target,create:{...target.userId_kind,ciphertext},update:{ciphertext}
+  });
+  let queue=Promise.resolve();
+  studio.locals.selectPersonal=(uuid,enabled,translate,initialise=false)=>{
+    const update=queue.then(async()=>{
+      const ciphertext=signature(uuid);
+      if(enabled===true || (initialise && enabled===undefined && !selected)) {
+        await storeChoice(where,ciphertext);
+        selected=ciphertext;
+      } else if(enabled===false && selected===ciphertext) {
+        // Persist the opt-out so a restart or reopening Studio cannot undo it.
+        await storeChoice(where,disabled);
+        selected=disabled;
+      }
+      if(translate===true && studio.locals.hasPersonal(uuid) && process.env.STUDIO_AI_SUBTITLE_KEY) {
+        await storeChoice(aiWhere,ciphertext);
+        translator=ciphertext;
+      } else if ((enabled===false || translate===false) && translator===ciphertext) {
+        await db.hubConnection.deleteMany({where:{...aiWhere.userId_kind,ciphertext}});
+        translator=undefined;
+      }
+      return {enabled:studio.locals.hasPersonal(uuid),translate:studio.locals.hasTranslation(uuid),
+        aiReady:Boolean(process.env.STUDIO_AI_SUBTITLE_KEY),otherProfile:Boolean(selected && selected!==disabled && selected!==ciphertext)};
+    });
+    queue=update.catch(()=>{});
+    return update;
+  };
+  // Older Studio installations can already have an authenticated administrator
+  // profile. Migrate only an unambiguous saved profile, never a random UUID.
+  studio.locals.restorePersonal=async (users,profiles,decrypt)=>{
+    if(selected || await users.getUserCount()!==1)return;
+    const admin=process.env.STUDIO_ADMIN_AUTH.split(':')[0];
+    const saved=await profiles.list(admin);
+    if(saved.length!==1 || saved[0].needsRelink)return;
+    const secret=await profiles.openSecret(admin,saved[0].id);
+    if(!secret || secret.uuid!==saved[0].uuid)return;
+    const password=decrypt(secret.encryptedPassword);
+    if(!password.success)return;
+    await users.verifyUser(secret.uuid,password.data);
+    await studio.locals.selectPersonal(secret.uuid,undefined,undefined,true);
   };
   studio.locals.personalResource = async path => {
     const response=await feed.inject({method:'GET',url:'/'+token+path});
@@ -142,6 +167,10 @@ export async function standalone(databasePath) {
             'Referrer-Policy': 'no-referrer',
           })
           .end();
+        return true;
+      }
+      if (req.url.split('?')[0] === '/manifest.json') {
+        res.writeHead(302, {Location:'/stremio/manifest.json','Cache-Control':'no-store'}).end();
         return true;
       }
       if (!feedRoute(req.url)) return false;

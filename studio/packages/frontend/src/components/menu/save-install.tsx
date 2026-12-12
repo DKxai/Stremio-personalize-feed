@@ -823,40 +823,7 @@ export interface InstallProps {
 
 // Personal Hub · 2026-12-12. Directly bind the selected Studio configuration.
 import { batches, batchIds, batchUrl } from '../../../../core/src/linked-accounts/progressive';
-import { personalProfile } from '@/lib/api';
-function PersonalCatalogs() {
-  const [ai,setAi]=React.useState({translate:false,aiReady:false});
-  const {uuid,password} = useUserData();
-  const [active,setActive]=React.useState<boolean>();
-  const [message,setMessage]=React.useState('');
-  React.useEffect(()=>{
-    let ignore=false;
-    setActive(undefined);
-    if(uuid)void personalProfile({uuid,password}).then(r=>{if(!ignore){setActive(r.enabled);setAi(r);}}).catch(()=>{});
-    return ()=>{ignore=true;};
-  },[uuid,password]);
-  if(!uuid||active===undefined)return null;
-  return <div className="space-y-2 rounded-lg border border-gray-700 p-3 text-sm">
-    <strong>Dành cho bạn · Live Sport · Replay</strong>
-    <p className="text-gray-400">Hồ sơ được chọn sẽ có các catalog cá nhân, thư viện và thể thao ngay trong Studio. Chỉ bật cho hồ sơ riêng của bạn.</p>
-    <Button intent="gray-outline" onClick={async()=>{
-      try {
-        const result=await personalProfile({uuid,password},!active);
-        setActive(result.enabled);setAi(result);
-        setMessage('Đã cập nhật. Đồng bộ Studio trong Linked accounts để làm mới danh mục.');
-      }catch{setMessage('Cần đăng nhập quản trị Studio.');}
-    }}>{active?'Tắt catalog cá nhân':'Bật catalog cá nhân'}</Button>
-    {active && <div className="space-y-2">
-      <strong>Phụ đề tiếng Việt bằng AI</strong>
-      <p className="text-gray-400">Khi thiếu bản Việt, Studio có thể dịch phụ đề sẵn có. Mở bản AI sẽ gửi lời thoại đến OpenAI và phát sinh phí API. Trình phát có thể tự chọn bản này.</p>
-      {ai.aiReady ? <Button intent="gray-outline" onClick={async()=>{
-        try{setAi(await personalProfile({uuid,password},undefined,!ai.translate));setMessage('Đã cập nhật phụ đề.');}
-        catch{setMessage('Không lưu được tùy chọn dịch.');}
-      }}>{ai.translate?'Tắt dịch AI':'Bật dịch AI'}</Button> : <p>Chưa thiết lập STUDIO_AI_SUBTITLE_KEY trên máy chủ.</p>}
-    </div>}
-    <p role="status">{message}</p>
-  </div>;
-}
+import { PersonalCatalogs } from './personal-catalogs';
 export function StremioInstall({
   encodedManifest,
   manifestUrl,
@@ -864,6 +831,7 @@ export function StremioInstall({
   onCopyManifestUrl,
 }: InstallProps) {
   return (
+    <PersonalCatalogs manifestUrl={manifestUrl}>
     <div className="w-full rounded-xl border border-gray-700 bg-gray-800/30 p-5 shadow-inner">
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 lg:gap-8 lg:items-center">
         <div className="flex flex-col gap-4">
@@ -945,10 +913,10 @@ export function StremioInstall({
               </Button>)}
             </div>
           </details>}
-          <PersonalCatalogs />
         </div>
       </div>
     </div>
+    </PersonalCatalogs>
   );
 }
 

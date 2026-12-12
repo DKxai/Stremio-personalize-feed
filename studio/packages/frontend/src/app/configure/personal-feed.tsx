@@ -1,3 +1,4 @@
+import { PersonalCatalogs } from '@/components/menu/personal-catalogs';
 import { SportsEditor, sportNames } from './sports-editor';
 import React, { useEffect, useState, useRef } from 'react';
 import {
@@ -336,6 +337,7 @@ export function PersonalFeed({
           Làm mới
         </button>
       </header>
+      {view === 'feed' && <PersonalCatalogs onNavigate={back} />}
       {error && (
         <p role="alert" className="text-red-300">
           {error}

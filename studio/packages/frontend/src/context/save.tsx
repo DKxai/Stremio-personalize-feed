@@ -1,12 +1,14 @@
 import React from 'react';
 import { UserData } from '@aiostreams/core';
 import { useUserData, DefaultUserData } from './userData';
+import { useSession } from './session';
 import { useStatus } from './status';
 import { useMenu } from './menu';
 import {
   loadRawUserConfig,
   updateUserConfig,
   fetchManifest,
+  personalProfile,
   pushAllLinkedAccounts,
   syncChangedAccounts,
   type LinkedAccountPushAllResult,
@@ -164,18 +166,31 @@ export function SaveProvider({ children }: { children: React.ReactNode }) {
   );
   const linkedAccounts = linkedAccountsData ?? [];
 
-  // fetch manifest on login
+  // Upgrade an existing single-owner profile before taking the initial
+  // manifest snapshot. Never use a public manifest request to bind a user.
+  const { user: session, loading: sessionPending } = useSession();
   React.useEffect(() => {
-    if (!manifestUrl) {
+    if (!manifestUrl || !uuid) {
       setSavedManifest(null);
       return;
     }
-    fetchManifest(manifestUrl)
-      .then(setSavedManifest)
-      .catch((error) => {
-        console.warn('Failed to fetch manifest:', error);
-      });
-  }, [uuid, encryptedPassword]);
+    if (sessionPending) return;
+    let stopped=false;
+    async function load(url:string,id:string) {
+      if (session?.isAdmin) {
+        try {
+          await personalProfile({uuid:id,password},undefined,undefined,true);
+        } catch {
+          if (!stopped) toast.warning('Chưa xác minh được catalog cá nhân. Mở Stremio để kiểm tra.');
+        }
+      }
+      if(stopped)return;
+      const next=await fetchManifest(url);
+      if(!stopped)setSavedManifest(next);
+    }
+    void load(manifestUrl,uuid).catch(()=>{if(!stopped)setSavedManifest(null);});
+    return ()=>{stopped=true;};
+  }, [uuid, manifestUrl, password, session?.isAdmin, sessionPending]);
 
   // Revert all
 

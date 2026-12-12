@@ -759,9 +759,9 @@ export async function refreshPersonalFeed(credentials:Credentials,id:string){
 export async function syncChangedAccounts(credentials:Credentials){
   return api<(LinkedAccountPushAllResult & {unchanged?:boolean})[]>('POST /linked-accounts/sync',authed(credentials));
 }
-export async function personalProfile(credentials: Credentials, enabled?: boolean,translate?:boolean) {
-  return api<{enabled:boolean;translate:boolean;aiReady:boolean}>('POST /linked-accounts/personal', {
-    ...authed(credentials), body: { enabled,translate },
+export async function personalProfile(credentials: Credentials, enabled?: boolean,translate?:boolean,initialise=false) {
+  return api<{enabled:boolean;translate:boolean;aiReady:boolean;otherProfile:boolean;catalogs:{id:string;name:string;type:string}[]}>('POST /linked-accounts/personal', {
+    ...authed(credentials), body: { enabled,translate,initialise },
   });
 }
 
