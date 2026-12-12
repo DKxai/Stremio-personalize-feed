@@ -117,6 +117,21 @@ app.post('/personal/session', requireAdmin, (req,res)=>{
   }
   res.set('Cache-Control','private, no-store').json({token:app.locals.personalFeedToken});
 });
+app.post('/personal/sports',requireAdmin,express.json({limit:'128kb'}),async(req,res)=>{
+  res.set('Cache-Control','private, no-store');
+  if(req.get('origin')!==appConfig.bootstrap.baseUrl || req.get('x-personal-hub')!=='1' || !app.locals.editSports){
+    res.sendStatus(403);
+    return;
+  }
+  try {
+    if(req.body?.action==='read')res.json(await app.locals.editSports());
+    else if(req.body?.action==='save' && req.body.settings)res.json(await app.locals.editSports(req.body.settings));
+    else res.sendStatus(400);
+  } catch(error) {
+    const code=(error as {statusCode?:number}).statusCode;
+    res.sendStatus(code===409?409:400);
+  }
+});
 app.get('/studio.webmanifest', (_req,res)=>res.sendFile(path.join(frontendRoot,'manifest.json')));
 app.use((_req, res, next) => {
   if (!appConfig.branding.allowSearchIndexing) {

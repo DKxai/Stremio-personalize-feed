@@ -1,3 +1,4 @@
+import {SportsEditor} from './sports-editor';
 import React, { useEffect, useState, useRef } from 'react';
 import {
   BiChevronLeft,
@@ -9,6 +10,7 @@ import {
 import { Button } from '@aiostreams/ui/button';
 
 type Film = {
+  streamCount?:number;
   id: string;
   type: string;
   name: string;
@@ -30,6 +32,7 @@ type Library = {
   catalogs: { id: string; name: string }[];
 };
 type Sports = {
+  sources: {name:string;verified:number;failed:boolean}[];
   live: Film[];
   replays: Film[];
   blockedHosts: string[];
@@ -251,7 +254,8 @@ export function PersonalFeed({
         setTimings(await read<Timings>('/api/performance'));
       else if (connected) {
         setSports(undefined);
-        setSports(await read<Sports>('/api/hub/sports'));
+        const data=await read<Sports>('/api/hub/sports');
+        if(!ac.signal.aborted)setSports(data);
       }
     }
     load()
@@ -423,7 +427,7 @@ export function PersonalFeed({
                 disabled={busy}
                 className={style(type === t)}
                 onClick={() => {
-                  if (t === 'movie' && seriesOnly.includes(row))
+                  if ((t === 'movie' && seriesOnly.includes(row)) || (t==='series' && row==='cinema'))
                     setRow('recommended');
                   setType(t);
                 }}
@@ -447,7 +451,7 @@ export function PersonalFeed({
                 .filter(
                   (c) =>
                     !['languages', 'origins', 'library'].includes(c.id) &&
-                    (type === 'series' || !seriesOnly.includes(c.id)),
+                    (type === 'series' ? c.id!=='cinema' : !seriesOnly.includes(c.id)),
                 )
                 .map((c) => (
                   <option key={c.id} value={c.id}>
@@ -507,6 +511,7 @@ export function PersonalFeed({
               </a>
             </div>
           </details>
+          {!query && row==='cinema' && <p className="text-sm text-gray-300">Phim khởi chiếu tại {profile.region} trong 6 tuần gần nhất theo TMDB. Lịch từng rạp có thể khác.</p>}
           {library.source === 'fixtures' && (
             <p className="text-sm text-[--muted]">Đang xem dữ liệu mẫu.</p>
           )}
@@ -606,6 +611,24 @@ export function PersonalFeed({
       )}
       {view === 'sports' && token && (
         <>
+          <SportsEditor onSaved={()=>{
+            setSports(undefined);
+            void api<{sports?:object}>(token,'/api/hub').then(hub=>{
+              setConnected(Boolean(hub.sports));
+              reload(v=>v+1);
+            }).catch(e=>setError(message(e)));
+          }}/>
+          <section className={panel}>
+            <div className="text-lg font-semibold">Kênh thể thao chính thức</div>
+            <div className="flex flex-wrap gap-2">
+              {[
+                ['F1 TV','https://f1tv.formula1.com/'],
+                ['Đài phát F1 theo quốc gia','https://www.formula1.com/en/information/f1-broadcast-information.45y3LNsT1D6VoK0ZmX8ciJ'],
+                ['UEFA.tv','https://www.uefa.tv/'],
+              ].map(([name,url])=><a key={name} href={url} className={style(false)} target="_blank" rel="noopener noreferrer">{name}</a>)}
+            </div>
+            <p className="text-sm text-gray-400">Mở trang của nhà cung cấp. Quyền xem tùy khu vực và gói đăng ký.</p>
+          </section>
           <details className={panel} open={!connected}>
             <summary className="cursor-pointer">Sports Streams</summary>
             <input
@@ -627,7 +650,7 @@ export function PersonalFeed({
                     manifest: link.trim(),
                   });
                   setLink('');
-                  setConnected(true);
+                  setConnected(Boolean((await api<{sports?:object}>(token,'/api/hub')).sports));
                   reload((v) => v + 1);
                 })
               }
@@ -651,6 +674,8 @@ export function PersonalFeed({
           </div>
           {sports && (
             <>
+              <div className="flex flex-wrap gap-2">{sports.sources.map((source,i)=>
+                <span key={i} className={style(source.verified>0)}>{source.name} · {source.failed?'Lỗi nguồn':source.verified+' live'}</span>)}</div>
               {sports.failed && <p>Không tải được lịch live.</p>}
               {sports.setupRequired && (
                 <p>Cần kiểm tra lại manifest Sports Streams.</p>
@@ -676,6 +701,7 @@ export function PersonalFeed({
                         className="block border-t border-[--border] pt-3"
                       >
                         {i.name}
+                        {k==='live' && <span className="block text-xs text-gray-400">{i.streamCount} luồng đã kiểm tra</span>}
                       </a>
                     ))}
                     {!selected.length && (

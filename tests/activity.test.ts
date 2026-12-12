@@ -35,11 +35,12 @@ after(async()=>{await app?.close();await db?.$disconnect();rmSync(dir,{recursive
 
 test('manifest exposes separate Home rows, genre filtering and search-only rows, with library tracking opt-in settings',async()=>{
   const m=(await app.inject('/'+token+'/manifest.json')).json();
-  assert.equal(m.version,'0.7.0');assert.equal(m.catalogs.length,26);
-  const home=m.catalogs.filter((c:any)=>!c.extra.some((e:any)=>e.isRequired));assert.equal(home.length,15);
+  assert.equal(m.version,'0.7.0');assert.equal(m.catalogs.length,27);
+  const home=m.catalogs.filter((c:any)=>!c.extra.some((e:any)=>e.isRequired));assert.equal(home.length,16);
   for (const name of ['lang-ko', 'lang-en', 'lang-ja', 'lang-zh', 'anime-season', 'anime-episodes']) {
     assert.deepEqual(home.filter((c: any) => c.id === 'pf-' + name).map((c: any) => c.type), ['series']);
   }
+  assert.deepEqual(home.filter((c:any)=>c.id==='pf-cinema').map((c:any)=>c.type),['movie']);
   assert.equal(home.filter((c: any) => c.id === 'pf-trending').length, 2);
   assert(m.catalogs.find((c: any) => c.id === 'pf-library').extra.some((e: any) => e.name === 'genre' && e.isRequired));
   assert(m.catalogs.find((c: any) => c.id === 'pf-languages').extra.some((e: any) => e.options?.includes('Tiếng Anh')));

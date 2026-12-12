@@ -279,6 +279,7 @@ router.put('/', async (req, res, next) => {
     config.uuid = uuid;
     injectAccessKey(req, config);
     const updatedUser = await UserRepository.updateUser(uuid, password, config);
+    req.app.locals.onConfigSaved?.();
     syncTrackersAfterSave(req, uuid, password);
     res.status(200).json(
       createResponse({

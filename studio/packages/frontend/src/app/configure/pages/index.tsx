@@ -343,7 +343,7 @@ function StremioPage() {
         <>
           <SettingsCard
             title="Install"
-            description="Installing once is enough: you are told when a change needs a reinstall."
+            description="Liên kết Stremio ở dưới để đồng bộ thay đổi sau khi lưu. Mở lại ứng dụng nếu Home còn hiển thị dữ liệu cũ."
           >
             {installProps.variantSelector}
             <StremioInstall {...installProps} />

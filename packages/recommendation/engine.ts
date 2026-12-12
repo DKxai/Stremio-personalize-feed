@@ -192,6 +192,7 @@ export class RecommendationEngine {
             score = 0.55 * match + 0.15 * title.quality + (seenIds.has(title.id) || savedIds.has(title.id) ? 0.4 : 0);
             break;
           }
+          case 'cinema': score = 0.32 * match + 0.22 * title.quality + 0.16 * title.popularity + 0.30 * (1-age/42); break;
           case 'recent': score = 0.45 * match + 0.25 * title.quality + 0.3 * (1 - age / 90); break;
           case 'new30': case 'new60': case 'new90': case 'anime-new': score = 0.55 * match + 0.3 * title.quality + 0.15 * title.popularity; break;
           case 'recommended': score = 0.65 * match + 0.30 * title.quality + 0.05 * title.popularity + 0.24 * evidence(candidate.genres); break;

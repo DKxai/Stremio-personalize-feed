@@ -1,10 +1,12 @@
 import { httpUrl, parseChannels, type Channel } from './services/stream.js';
 
+import { parseSportsSources, type SportsSource } from './services/sports.js';
 import { parseSources, type Source } from './services/sources.js';
 
 export interface Config {
   sources?: Source[];
   sportsManifest?: string;
+  sportsSources?: SportsSource[];
   sportsOrigins?: string[];
   port: number;
   host: string;
@@ -20,6 +22,8 @@ export interface Config {
   homeWarm?: boolean;
   hubProfileId?: string;
   studio?: boolean;
+  editSports?:Awaited<ReturnType<typeof import('./services/sports-web.js').sportsEditor>>;
+  invalidateStudio?:()=>void;
   streamManifest?: string;
   streamConfigure?: string;
   streamTimeoutMs?: number;
@@ -44,6 +48,7 @@ export function loadConfig(env = process.env): Config {
     homeWarm: env.HOME_WARM !== 'false',
     hubProfileId: env.HUB_PROFILE_ID?.trim() || undefined,
     sources: parseSources(env.STREAM_SOURCES_JSON,streamTimeoutMs),
+    sportsSources:parseSportsSources(env.SPORTS_SOURCES_JSON),
     sportsManifest: env.SPORTS_MANIFEST_URL || undefined,
     sportsOrigins: env.SPORTS_HLS_ORIGINS?.split(',').map(x=>x.trim()).filter(Boolean),
     studio:env.STUDIO_ENABLED==='true',

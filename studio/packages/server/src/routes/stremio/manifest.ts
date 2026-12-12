@@ -80,7 +80,7 @@ router.get(
   async (req: Request, res: Response<Manifest>, next: NextFunction) => {
     logger.info({ uuid: req.userData?.uuid }, 'received request for manifest');
     try {
-      res.status(200).json(await manifest(req.userData));
+      res.set('Cache-Control','private, no-store').status(200).json(await manifest(req.userData));
     } catch (error) {
       logger.error(`Failed to generate manifest: ${error}`);
       next(new APIError(constants.ErrorCode.INTERNAL_SERVER_ERROR));

@@ -9,6 +9,7 @@ import {
   assertOwnManifestUrls,
   type OwnManifestUrl,
 } from './manifest-urls.js';
+import {refreshInstalledFeed} from './platforms/stremio.js';
 import { getPlatform } from './registry.js';
 import type {
   LinkedAccount,
@@ -139,7 +140,14 @@ export class LinkedAccountService {
    * Pushes one destination. Failures are recorded on the row and rethrown, so
    * a caller pushing several can report per-destination results.
    */
-  static async push(uuid: string, id: string): Promise<PushResult> {
+  static async refreshFeed(uuid:string,id:string,token:string,manifest:Record<string,unknown>){
+    assertEnabled();
+    const account=await LinkedAccountRepository.resolve(uuid,id);
+    if(!account || account.platform!=='stremio' || !account.credentials.authKey || !/^[a-zA-Z0-9_-]{43}$/.test(token))notFound();
+    return refreshInstalledFeed(account.credentials.authKey,appConfig.bootstrap.baseUrl+'/'+token+'/manifest.json',manifest);
+  }
+
+  static async push(uuid: string, id: string, changedOnly=false): Promise<PushResult> {
     assertEnabled();
     const account = await LinkedAccountRepository.resolve(uuid, id);
     if (!account) notFound();
@@ -152,13 +160,16 @@ export class LinkedAccountService {
       // Fetched here rather than in each driver: Stremio needs the manifest to
       // store, and the fingerprint has to describe exactly what was pushed.
       const manifests = await fetchManifests(urls);
+      const fingerprint=manifestSetFingerprint(manifests.map(m=>m.manifest));
+      if(changedOnly && (!account.autoPush || (account.lastStatus==='ok' && account.lastPushedManifestHash===fingerprint)))
+        return {outcomes:[]};
       const result = await getPlatform(account.platform).push(
         account,
         manifests
       );
       await LinkedAccountRepository.recordPush(uuid, id, {
         status: 'ok',
-        manifestHash: manifestSetFingerprint(manifests.map((m) => m.manifest)),
+        manifestHash: fingerprint,
       });
       return result;
     } catch (error) {
@@ -178,9 +189,9 @@ export class LinkedAccountService {
 
   /** Used by the save flow when the user has opted into automatic pushes. */
   static async pushAll(
-    uuid: string
+    uuid: string, changedOnly=false
   ): Promise<
-    Array<{ id: string; label: string; ok: boolean; error?: string }>
+    Array<{ id: string; label: string; ok: boolean; error?: string; unchanged?:boolean }>
   > {
     const accounts = (await LinkedAccountRepository.list(uuid)).filter(
       (account) => account.autoPush
@@ -188,8 +199,8 @@ export class LinkedAccountService {
     const results = [];
     for (const account of accounts) {
       try {
-        await this.push(uuid, account.id);
-        results.push({ id: account.id, label: account.label, ok: true });
+        const result=await this.push(uuid, account.id,changedOnly);
+        results.push({ id: account.id, label: account.label, ok: true,unchanged:!result.outcomes.length });
       } catch (error) {
         results.push({
           id: account.id,
@@ -232,7 +243,8 @@ async function fetchManifests(
   const resolved: ResolvedManifest[] = [];
   for (const { url, fetchUrl } of urls) {
     const { status, json, redirected } =
-      await requestJson<Record<string, unknown>>(fetchUrl);
+      await requestJson<Record<string, unknown>>(process.env.PERSONAL_HUB_EMBEDDED==='true' && appConfig.bootstrap.internalUrl
+        ? appConfig.bootstrap.internalUrl+new URL(fetchUrl).pathname+new URL(fetchUrl).search : fetchUrl);
     if (
       redirected ||
       status >= 400 ||
@@ -243,7 +255,7 @@ async function fetchManifests(
       throw new APIError(
         ErrorCode.BAD_REQUEST,
         400,
-        `Could not read a valid manifest from ${url}.`
+        'Could not read the linked Studio manifest.'
       );
     }
     resolved.push({
