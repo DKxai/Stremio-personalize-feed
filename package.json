@@ -25,7 +25,7 @@
     "dev": "node --env-file-if-exists=.env --import tsx apps/api/main.ts",
     "build": "node scripts/botkeep.mjs",
     "build:studio": "node scripts/botkeep.mjs --studio",
-    "test:studio": "npm run build:studio && node --test tests/standalone.mjs",
+    "test:studio": "npm run build:studio && node --test --test-force-exit tests/standalone.mjs tests/studio-features.mjs",
     "typecheck": "prisma generate && tsc --noEmit",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate deploy",

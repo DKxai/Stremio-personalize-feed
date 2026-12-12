@@ -89,6 +89,7 @@ export async function standalone(databasePath) {
   studio.locals.personalFeedToken = token;
   const feed = await buildServer(db, config, undefined, undefined, token);
   studio.locals.editSports = config.editSports;
+  studio.locals.isAggregatedSport = config.isAggregatedSport;
   feed.addHook('onClose', async () => db.$disconnect());
   await feed.ready();
   studio.locals.personalOrigin = config.publicBaseUrl;
@@ -100,10 +101,41 @@ export async function standalone(databasePath) {
     if (result.statusCode !== 200) throw Error('Personal Feed unavailable');
     return result.json();
   };
+  // Only the configuration explicitly selected by the admin may read the
+  // personal library. A Stremio manifest must never contain the owner token.
+  const where = {userId_kind:{userId:owner.id,kind:'embedded-profile'}};
+  const signature = uuid => createHmac('sha256',token).update('studio:'+uuid).digest('hex');
+  let selected = (await db.hubConnection.findUnique({where}))?.ciphertext;
+  studio.locals.hasPersonal = uuid => Boolean(uuid && signature(uuid) === selected);
+  const aiWhere = {userId_kind:{userId:owner.id,kind:'embedded-translation'}};
+  let translator=(await db.hubConnection.findUnique({where:aiWhere}))?.ciphertext;
+  studio.locals.hasTranslation = uuid => studio.locals.hasPersonal(uuid) && translator === signature(uuid) && !!process.env.STUDIO_AI_SUBTITLE_KEY;
+  studio.locals.selectPersonal = async (uuid, enabled, translate) => {
+    const ciphertext = signature(uuid);
+    if (enabled === true) {
+      await db.hubConnection.upsert({where,create:{...where.userId_kind,ciphertext},update:{ciphertext}});
+      selected=ciphertext;
+    } else if(enabled === false && selected===ciphertext) {
+      await db.hubConnection.deleteMany({where:{...where.userId_kind,ciphertext}});
+      selected=undefined;
+    }
+    if(translate===true && studio.locals.hasPersonal(uuid) && process.env.STUDIO_AI_SUBTITLE_KEY) {
+      await db.hubConnection.upsert({where:aiWhere,create:{...aiWhere.userId_kind,ciphertext},update:{ciphertext}});
+      translator=ciphertext;
+    } else if ((enabled===false || translate===false) && translator===ciphertext) {
+      await db.hubConnection.deleteMany({where:{...aiWhere.userId_kind,ciphertext}});
+      translator=undefined;
+    }
+    return {enabled:studio.locals.hasPersonal(uuid),translate:studio.locals.hasTranslation(uuid),aiReady:Boolean(process.env.STUDIO_AI_SUBTITLE_KEY)};
+  };
+  studio.locals.personalResource = async path => {
+    const response=await feed.inject({method:'GET',url:'/'+token+path});
+    return {status:response.statusCode,body:response.statusCode===200 ? response.json() : {}};
+  };
   studio.locals.onConfigSaved = () => config.invalidateStudio?.();
   return start(
     (req, res) => {
-      if (req.url === '/' || req.url === '/configure') {
+      if (req.url === '/' || /^\/(?:[\w-]{43}\/)?configure\/?(?:\?|$)/.test(req.url)) {
         res
           .writeHead(302, {
             Location: '/stremio/configure',

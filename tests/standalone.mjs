@@ -4,6 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
+import { createServer as httpServer } from 'node:http';
 import { setTimeout as wait } from 'node:timers/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -20,7 +21,31 @@ test('standalone Studio protects the owner, saves a config and keeps the new fee
   const old = join(dir, 'legacy.db');
   await writeFile(old, 'untouched');
   const password = randomBytes(16).toString('hex');
+  const counts = { fast: 0, slow: 0, subs: 0 };
+  const gate = Promise.withResolvers();
+  const mock = httpServer(async (req, res) => {
+    const name = req.url.split('/')[1];
+    const json = data => res.writeHead(200, {'Content-Type':'application/json'}).end(JSON.stringify(data));
+    if (req.url.endsWith('/manifest.json')) return json({
+      id:'test.'+name, name, version:'1.0.0', catalogs:[], types:['movie','series'],
+      resources:[name==='subs'?'subtitles':'stream']
+    });
+    counts[name]++;
+    if (name==='subs') return json({subtitles:counts.subs === 1 ? null : [
+      {id:'1',url:'https://example.org/en.srt',lang:'eng'},
+      {id:'2',url:'https://example.org/vi.srt',lang:'vie'}
+    ]});
+    if (name==='slow') await gate.promise;
+    const movie = (label) => ({name:label, url:'https://example.org/'+label+'.mkv',
+      behaviorHints:{filename:'Test.2026.'+label+'.WEB-DL.mkv'}});
+    json({streams:name==='slow'?[movie('2160p'),movie('1080p')]:[movie('720p'), movie('1080p')]});
+  });
+  mock.listen(0,'127.0.0.1');
+  await once(mock,'listening');
+  const mockUrl='http://127.0.0.1:'+mock.address().port;
+  t.after(()=>{gate.resolve();mock.closeAllConnections();mock.close();});
   const env = {
+    TORRENTIO_URL: mockUrl,
     ...process.env,
     HOST: '127.0.0.1',
     PORT: String(port),
@@ -31,6 +56,7 @@ test('standalone Studio protects the owner, saves a config and keeps the new fee
     STUDIO_SECRET_KEY: randomBytes(32).toString('hex'),
     STUDIO_ADMIN_AUTH: 'admin:' + password,
     DATABASE_URL: 'file:' + old,
+    STUDIO_AI_SUBTITLE_KEY: '',
     STUDIO_FEED_DATABASE_URL: 'file:' + join(dir, 'fresh.db'),
     DEMO_MODE: 'true',
     TMDB_API_KEY: '',
@@ -173,14 +199,13 @@ test('standalone Studio protects the owner, saves a config and keeps the new fee
   for (const id of [
     'pf-cinema',
     'pf-sports-now',
-    'pf-football',
-    'pf-f1',
-    'pf-live',
+    'pf-sports-replay',
   ])
     assert.ok(
       original.catalogs.some((c) => c.id === id),
       id,
     );
+  assert.deepEqual(original.catalogs.filter(c=>c.type==='tv').map(c=>c.name),['Live Sport','Replay']);
   const initial = await (await editor()).json();
   const channel = {
     id: 'football-test',
@@ -231,16 +256,18 @@ test('standalone Studio protects the owner, saves a config and keeps the new fee
     enabled: true,
     links: [{ value: 'stremio://sport.example/private-key/manifest.json' }],
     live: 'sport-main',
+    includeGroups:['F1'],
     type: 'sport',
     origins: ['https://cdn.example'],
   });
   const active = await (await editor(off)).json();
   assert.equal((await hub()).sports.sources[0].name, 'Test');
   assert.ok(!JSON.stringify(active).includes('private-key'));
-  assert.deepEqual(
-    await (await call(feedUrl + '/manifest.json')).json(),
-    original,
-  );
+  assert.deepEqual(active.rows[1].includeGroups,['F1']);
+  const updated=await (await call(feedUrl + '/manifest.json')).json();
+  assert(!JSON.stringify(updated).includes('private-key'));
+  assert.deepEqual(updated.catalogs.map(c=>c.id),original.catalogs.map(c=>c.id));
+  assert(updated.catalogs.find(c=>c.id==='pf-sports-now').extra[0].options.includes('Nguồn · Test'));
   const ownerToken = token;
   token = '';
   const { formatter, sortCriteria } = JSON.parse(
@@ -266,6 +293,18 @@ test('standalone Studio protects the owner, saves a config and keeps the new fee
     authorization:
       'Basic ' + Buffer.from(uuid + ':Test-1!' + password).toString('base64'),
   };
+  const choose=(enabled,origin=base)=>call('/api/v1/linked-accounts/personal','POST',{enabled},{...headers,origin});
+  assert.equal((await choose(true,'https://other.invalid')).status,403);
+  assert.equal((await choose(true)).status,200);
+  const builtIn=await (await call(root+'/manifest.json')).json();
+  assert.equal(builtIn.catalogs.filter(c=>c.id==='pf-sports-now').length,1);
+  assert(!JSON.stringify(builtIn).includes(ownerToken));
+  assert.ok((await (await call(root+'/catalog/movie/pf-saved.json')).json()).metas.some(m=>m.id===films[0].id));
+  const live=(await (await call(root+'/catalog/tv/pf-sports-now.json')).json()).metas;
+  assert.equal(live[0].name,'Match');
+  const requested='/tv/'+live[0].id+'.json';
+  assert.equal((await (await call(root+'/meta'+requested)).json()).meta.name,'Match');
+  assert.equal((await (await call(root+'/stream'+requested)).json()).streams.length,2);
   const auto = await call(
     '/api/v1/linked-accounts/sync',
     'POST',
@@ -283,14 +322,52 @@ test('standalone Studio protects the owner, saves a config and keeps the new fee
     ).status,
     403,
   );
+  const fixture = await call('/api/v1/user','POST',{
+    config:{formatter, sortCriteria:{global:[{key:'resolution',direction:'desc'}]},
+      preferredResolutions:['2160p','1080p','720p'], services:[], hideErrors:true,
+      presets:['fast','slow','subs'].map(name=>({type:'custom',instanceId:name,enabled:true,
+        options:{name,manifestUrl:mockUrl+'/'+name+'/manifest.json',timeout:5000}}))},
+    password:'Test-2!'+password,
+  });
+  const fixtureBody = await fixture.json();
+  assert.ok(fixture.ok, JSON.stringify(fixtureBody.error));
+  const f = fixtureBody.data;
+  const access = '/stremio/'+f.uuid+'/'+f.encryptedPassword;
+  const groups = ['uhd','uhd2','fhd','fhd2','hd','more'];
+  const manifests=await Promise.all(groups.map(async b=>(await call(access+'/batch/'+b+'/manifest.json')).json()));
+  assert.equal(new Set(manifests.map(m=>m.id)).size,6,JSON.stringify(manifests));
+  assert.ok(manifests.slice(1).every(m=>m.resources.length===1 && m.resources[0].name==='stream'),JSON.stringify(manifests));
+  assert.ok(manifests[0].resources.some(r=>r.name==='subtitles'));
+  assert(!manifests[0].catalogs.some(c=>c.id.startsWith('pf-')));
+  const subs=await (await call(access+'/batch/uhd/subtitles/movie/test-1.json')).json();
+  assert.deepEqual(subs.subtitles.map(s=>s.lang),['vie','eng'],JSON.stringify({counts,subs}));
+  assert.equal(counts.subs,2);
+  const lookupStart=performance.now();
+  const pages=groups.map(async b=>{
+    const result=await call(access+'/batch/'+b+'/stream/movie/test-1.json');
+    assert.equal(result.status,200);
+    return (await result.json()).streams;
+  });
+  const first=await pages[2];
+  assert.equal(first[0]?.url,'https://example.org/1080p.mkv',JSON.stringify({counts,first}));
+  assert.equal(counts.slow,1);
+  t.diagnostic('First FHD returned while slow provider blocked after '+Math.round(performance.now()-lookupStart)+' ms');
+  gate.resolve();
+  const all=(await Promise.all(pages)).flat();
+  assert.deepEqual(all.map(item=>item.url),['https://example.org/2160p.mkv','https://example.org/1080p.mkv','https://example.org/720p.mkv']);
+  assert.equal(counts.fast,1);
+  assert.equal(counts.slow,1);
+  assert.equal((await call(access+'/batch/unknown/manifest.json')).status,404);
+  const episode=async n=>(await (await call(access+'/batch/uhd/stream/series/test%3A1%3A'+n+'.json')).json()).streams;
+  await Promise.all([episode(1),episode(2),episode(1)]);
+  assert.equal(counts.fast,3);
+  assert.equal(counts.slow,3);
   token = ownerToken;
-  assert.equal((await linked(base + root + '/manifest.json')).status, 200);
-  assert.equal((await hub()).streamEnabled, true);
+  assert.equal((await linked(base + root + '/manifest.json')).status, 400);
   assert.ok(!JSON.stringify(await hub()).includes(encryptedPassword));
-  const streams = await call('/' + token + '/stream/series/tt1234567:1:2.json');
-  assert.ok(Array.isArray((await streams.json()).streams));
-  const stats = await (await call('/api/performance')).json();
-  assert.equal(stats.latency['stream.series'].errors, 0);
+  assert.equal((await call('/configure?page=sports')).headers.get('location'),'/stremio/configure');
+  const filtered=await call(root+'/catalog/tv/pf-sports-now/genre='+encodeURIComponent('Kênh riêng')+'.json');
+  assert.equal((await filtered.json()).metas[0].name,'Match');
   await stop();
   await start();
   await login();
@@ -301,6 +378,7 @@ test('standalone Studio protects the owner, saves a config and keeps the new fee
   assert.deepEqual(await stream(), []);
   assert.deepEqual((await profile()).genres, ['Drama']);
   assert.ok((await profile()).saved.includes(films[0].id));
-  assert.ok((await hub()).connections.includes('studio'));
+  assert.ok(!(await hub()).connections.includes('studio'));
+  assert.equal((await (await choose()).json()).data.enabled,true);
   assert.equal(await readFile(old, 'utf8'), 'untouched');
 });

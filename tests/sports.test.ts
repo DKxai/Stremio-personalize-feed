@@ -113,3 +113,50 @@ test('multi-provider F1 merges active feeds, drops duplicates, replay and an off
   assert(!JSON.stringify(pool.stats()).includes('manifest.json'));
   assert.throws(()=>parseSportsSources(JSON.stringify([...sources,sources[0]])));
 });
+
+test('Studio merges live events across add-ons and resolves only on play, including metadata video IDs',async()=>{
+  const sources=parseSportsSources(JSON.stringify(['one','two','down','archive'].map(name=>({
+    name, manifest:'https://'+name+'.example/manifest.json',type:'tv',live:name==='archive'?'off':'auto',replay:'auto'
+  }))));
+  const calls:string[]=[];
+  const fetcher:typeof fetch=async input=>{
+    const {hostname,pathname}=new URL(String(input));
+    calls.push(hostname+pathname);
+    if(hostname==='down.example')throw Error('Unavailable');
+    if(pathname==='/manifest.json')return Response.json({catalogs:hostname==='archive.example'
+      ? [{type:'movie',id:'races',name:'Formula 1'}]
+      : [{type:'tv',id:'stremverse_live_events',name:'Live events'},
+        {type:'tv',id:'stremverse_replays',name:'Replay',extra:[{name:'genre',isRequired:true,options:['All','Motorsport']}]}]});
+    if(pathname==='/catalog/tv/stremverse_live_events.json')return Response.json({metas:[
+      {id:'race:1',name:'F1 Monza'}, {id:'2',name:'Preview'}, {id:'3',name:'Tennis',released:'2027-01-02T00:00:00Z'},
+      {id:'4',name:'NBA Finals'}, {id:'5',name:'Offline'}]});
+    if(pathname==='/catalog/movie/races.json')return Response.json({metas:[{id:'race:1',name:'Monza 2025'}]});
+    if(pathname.endsWith('genre=All.json'))return Response.json({metas:[]});
+    if(pathname.endsWith('genre=Motorsport.json'))return Response.json({metas:[{id:'race:1',name:'MotoGP',released:'2026-02-10'}]});
+    if(pathname==='/stream/tv/race%3A1.json')return Response.json({streams:hostname==='one.example'?
+      [{url:'https://media.example/play',behaviorHints:{proxyHeaders:{request:{Referer:'https://one.example'}}}},{url:'https://127.0.0.1/path'}]:[]});
+    if(pathname==='/meta/tv/race%3A1.json')return Response.json({meta:{videos:[{id:'alt'}]}});
+    if(pathname==='/stream/tv/alt.json')return Response.json({streams:[{ytId:'abcdefghijk'}]});
+    throw Error('Unexpected path');
+  };
+  const pool=new SportsPool(undefined,[],sources,fetcher,()=>now,undefined,true);
+  const [live,replays]=await Promise.all([pool.events(false),pool.events(true)]);
+  assert.deepEqual(live.map(e=>e.group),['F1','Bóng rổ']);
+  assert.deepEqual(replays.map(e=>e.group),['F1','Đua xe']);
+  assert.equal(pool.stats().sources[2]?.failed,true);
+  assert.equal(calls.filter(p=>p.endsWith('manifest.json')).length,4);
+  assert(!calls.some(p=>p.includes('/stream/')||p.includes('/meta/')));
+  assert.deepEqual(pool.preview(live[0]!).providers,['one','two']);
+  const streams=await pool.play(live[0]!.id);
+  assert.equal(streams.length,2);
+  assert.ok(streams[0]?.behaviorHints);
+  assert.equal(streams[1]?.ytId,'abcdefghijk');
+  const limited=new SportsPool(undefined,[],[{...sources[0]!,includeGroups:['F1']},{...sources[1]!,includeGroups:['Bóng rổ']}],fetcher,()=>now,undefined,true);
+  assert.deepEqual((await limited.events(false)).map(m=>limited.preview(m).providers),[['one'],['two']]);
+  assert.deepEqual(await limited.events(true),[]);
+  assert(limited.covers(sources[0]!.manifest,'tv','stremverse_live_events','Live events'));
+  assert(!limited.covers(sources[0]!.manifest,'tv','iptv','IPTV'));
+  assert(!limited.covers('https://unrelated.example/manifest.json','tv','live','Live'));
+  assert.throws(()=>parseSportsSources(JSON.stringify([{...sources[0],includeGroups:['invalid']}])));
+
+});

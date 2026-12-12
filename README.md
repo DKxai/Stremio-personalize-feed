@@ -1,15 +1,15 @@
 # Personal Hub · Botkeep
 
-Bản triển khai dành cho GitHub Import. Mã nguồn đầy đủ và bộ build Docker nằm ở [bản nguồn 80d3ab4](https://github.com/DKxai/Stremio-personalize-feed/tree/80d3ab4d026663656dfdf1b7177bb5c0f107f7ed). Nhánh này đóng gói sẵn Feed, Studio, giao diện và trình phát web. Không merge nhánh triển khai ngược vào main.
+Bản triển khai dành cho GitHub Import. Mã nguồn đầy đủ và bộ build Docker nằm ở [bản nguồn 457c213](https://github.com/DKxai/Stremio-personalize-feed/tree/457c21370d37580955a2d6e8435d16afcfb8669c). Nhánh này đóng gói sẵn Feed, Studio, giao diện và trình phát web. Không merge nhánh triển khai ngược vào main.
 
 ## Cập nhật Studio đang chạy
 
-Dùng nhánh **botkeep** và **Merge files**. Giữ nguyên thư mục dữ liệu, .env và khóa. Khởi động lại một lần, kiểm tra `/health` có `sportsEditor` bằng `true`. Sau đó chỉnh luồng ở **Live & Replay → Nguồn thể thao**. Xem [hướng dẫn đồng bộ và Phim chiếu rạp](docs/STUDIO.md#cài-vào-stremio).
+Dùng nhánh **botkeep-progressive** và **Merge files**. Giữ nguyên thư mục dữ liệu, .env và khóa. Khởi động lại một lần, kiểm tra `/health` có `sportsEditor` bằng `true`. Sau đó chỉnh luồng ở **Live & Replay → Nguồn thể thao**. Xem [hướng dẫn đồng bộ và Phim chiếu rạp](docs/STUDIO.md#cài-vào-stremio).
 
 ## Cập nhật đang tạm dừng
 
 1. Trong mục GitHub của Botkeep, chọn **Restore previous files** để kết thúc lần nhập quá giới hạn. Chờ phục hồi xong. Sao lưu thư mục dữ liệu và giữ nguyên các biến môi trường của máy chủ.
-2. Chọn repository `DKxai/Stremio-personalize-feed`, nhánh **botkeep**, thư mục gốc `.`. Đọc bản xem trước, chọn **Merge files** nếu có. Tránh xóa thư mục dữ liệu hoặc thay toàn bộ ổ đĩa.
+2. Chọn repository `DKxai/Stremio-personalize-feed`, nhánh **botkeep-progressive**, thư mục gốc `.`. Đọc bản xem trước, chọn **Merge files** nếu có. Tránh xóa thư mục dữ liệu hoặc thay toàn bộ ổ đĩa.
 3. Để Botkeep cài thư viện npm ở thư mục gốc. Lệnh khởi động là `npm start`. Lệnh cũ `npm run build && npm start` cũng dùng được. Chỉ bật tự cập nhật khi kiểm tra đúng nhánh.
 4. Sau khi khởi động, mở `/health`. Kiểm tra `status` là `ok` và `studio` đúng với chế độ đã chọn. Kiểm tra cả Home và một tập phim. Xem [tài liệu GitHub của Botkeep](https://botkeep.cloud/docs/github).
 
