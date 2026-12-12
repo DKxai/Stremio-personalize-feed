@@ -1,5 +1,13 @@
 # Stremio Personalized Feed
 
+## Personal Hub Studio · Node.js 24
+
+[Ảnh giao diện, hướng dẫn cài và cách khôi phục](docs/STUDIO.md) · [Nguồn và giấy phép AGPL](studio/NOTICE.md)
+
+Chế độ Studio chạy giao diện quản lý add-on, nguồn phim, Dành cho bạn, Live & Replay và Performance trên cùng máy chủ. Dùng `Dockerfile.studio` hoặc `npm run build:studio` cùng `STUDIO_ENABLED=true`. Studio tạo dữ liệu riêng. Bản web hiện tại vẫn chạy theo cấu hình mặc định.
+
+## Bản tiêu chuẩn
+
 Movie + Series + Anime, chạy bằng **Node.js 22, TypeScript, Fastify, Stremio Add-on SDK và Prisma / SQLite**. Không host phim. Chủ server có thể kết nối nguồn phát riêng. Các Add-on phát nội dung hiện có vẫn dùng IMDb ID và episode ID từ Cinemeta.
 
 ## Personal Hub 0.7.0

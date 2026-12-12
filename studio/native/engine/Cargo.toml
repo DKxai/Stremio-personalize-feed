@@ -1,0 +1,47 @@
+[workspace]
+resolver = "3"
+members = ["crates/engine", "crates/gf16", "crates/host", "crates/net", "crates/nntp-server", "crates/stream", "crates/torrent", "crates/torrent-engine", "crates/torrent-sim", "crates/usenet", "crates/usenet-engine", "crates/wireguard", "crates/yenc"]
+
+[workspace.package]
+version = "1.2.9"
+edition = "2024"
+license = "AGPL-3.0-only"
+repository = "https://github.com/AIOStreams/engine"
+publish = false
+
+[workspace.dependencies]
+gf16 = { path = "crates/gf16" }
+net = { path = "crates/net" }
+stream = { path = "crates/stream" }
+torrent = { path = "crates/torrent" }
+torrent-engine = { path = "crates/torrent-engine" }
+usenet = { path = "crates/usenet" }
+usenet-engine = { path = "crates/usenet-engine" }
+wireguard = { path = "crates/wireguard" }
+yenc = { path = "crates/yenc" }
+aes = "0.9"
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+hmac = "0.13"
+libc = "0.2"
+log = "0.4"
+lzma-rs = "0.3"
+md-5 = "0.11"
+memchr = "2"
+mio = { version = "1", features = ["net", "os-poll"] }
+if-addrs = "0.14"
+num-bigint = "0.4"
+regex = "1"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+socket2 = { version = "0.6", features = ["all"] }
+sha1 = "0.11"
+sha2 = "0.11"
+ureq = { version = "3.5", features = ["socks-proxy"] }
+webpki-roots = "1"
+windows-sys = { version = "0.61", features = ["Win32_System_Ioctl", "Win32_System_IO", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock"] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+debug = 1

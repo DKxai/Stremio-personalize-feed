@@ -1,0 +1,24 @@
+services:
+  studio:
+    build:
+      context: .
+      dockerfile: Dockerfile.studio
+    init: true
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:7000:7000"
+    volumes:
+      - studio_data:/app/data
+    environment:
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:?Set the public HTTPS origin}
+      STUDIO_SECRET_KEY: ${STUDIO_SECRET_KEY:?Generate a stable secret with openssl rand -hex 32}
+      STUDIO_ADMIN_AUTH: ${STUDIO_ADMIN_AUTH:?Set username and password}
+      TMDB_READ_ACCESS_TOKEN: ${TMDB_READ_ACCESS_TOKEN:-}
+      DEMO_MODE: ${DEMO_MODE:-false}
+      SPORTS_MANIFEST_URL: ${SPORTS_MANIFEST_URL:-}
+      SPORTS_HLS_ORIGINS: ${SPORTS_HLS_ORIGINS:-}
+      STREAM_SOURCES_JSON: ${STREAM_SOURCES_JSON:-[]}
+      STREAM_TIMEOUT_MS: ${STREAM_TIMEOUT_MS:-12000}
+      HOME_WARM: ${HOME_WARM:-true}
+volumes:
+  studio_data:

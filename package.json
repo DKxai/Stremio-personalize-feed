@@ -19,11 +19,14 @@
   "type": "module",
   "description": "Personalized Stremio feed with weekly trends, fresh releases, Korean, Chinese, Japanese and anime catalogs",
   "engines": {
-    "node": ">=22 <23"
+    "node": ">=22 <25"
   },
   "scripts": {
     "dev": "node --env-file-if-exists=.env --import tsx apps/api/main.ts",
     "build": "prisma generate && tsc",
+    "build:studio": "npm run build && node scripts/build-studio.mjs",
+    "build:full": "npm run build && node scripts/build-studio.mjs --native",
+    "test:studio": "node --test tests/standalone.mjs",
     "typecheck": "prisma generate && tsc --noEmit",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate deploy",

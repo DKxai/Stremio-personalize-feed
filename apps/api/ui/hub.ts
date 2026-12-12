@@ -51,7 +51,12 @@ export const hubPanels = `
   </div>
 </section>
 <section data-panel="aio" hidden>
-  <h2>AIOStreams</h2>
+  <h2 id="engine-heading">AIOStreams</h2>
+  <div id="studio-menu" hidden>
+    <a class="button" href="/stremio/configure">Mở Studio</a>
+    <p>Lưu cấu hình rồi chọn Stremio → Link to Personal Feed.</p>
+    <p id="studio-state"></p>
+  </div>
   <p id="aio-help">Đặt AIOSTREAMS_CONFIGURE_URL thành địa chỉ cấu hình HTTPS của máy chủ riêng. Dùng AIOSTREAMS_MANIFEST_URL để đưa kết quả phát vào Personal Hub.</p>
   ${connection('aio','AIOStreams')}
   <div id="aio-workspace" hidden>
@@ -143,7 +148,13 @@ async function loadHub(sportsOnly=false) {
     $('connect-'+kind).hidden=kind==='aio' && !hub.configureUrl;
     $('clear-'+kind).hidden=!hub.connections.includes(kind);
   }
-  if (hub.configureUrl) showEngine(hub.configureUrl);
+  if (hub.studio) {
+    $('studio-menu').hidden=false;
+    $('aio-help').hidden=true;
+    $('studio-state').textContent=hub.connections.includes('studio')?'Đã liên kết Studio với Feed.':'Chưa liên kết cấu hình.';
+    $('clear-aio').hidden=!hub.connections.includes('studio');
+    $('connect-aio').querySelector('label').textContent='Manifest Studio trên máy chủ này';
+  } else if (hub.configureUrl) showEngine(hub.configureUrl);
   $('engine-status').textContent=hub.providers.length ? hub.providers.length+' nguồn đã khai báo' : 'Thêm manifest trong cấu hình máy chủ để bắt đầu.';
   $('live-status').textContent=hub.channelCount+' kênh truyền hình · '+(hub.sports?'Đã kết nối cấu hình Sports Streams':'Chưa kết nối Sports Streams');
   $('sports-controls').hidden=!hub.sports;
@@ -171,7 +182,7 @@ for (const button of document.querySelectorAll('[data-connect],[data-clear]')) b
   if (manifest===null && !confirm('Gỡ liên kết đã lưu và dùng lại cấu hình máy chủ nếu có?')) return;
   button.disabled=true;
   try {
-    await api('/api/hub/connection',{method:'PUT',body:JSON.stringify({kind,manifest})});
+    await api('/api/hub/connection',{method:'PUT',body:JSON.stringify({kind:kind==='aio' && hub.studio?'studio':kind,manifest})});
     $('url-'+kind).value='';
     $('message-'+kind).textContent=manifest?'Đã lưu đường dẫn. Cài lại Personal Hub nếu danh sách chức năng thay đổi.':'Đã gỡ liên kết.';
     sportsResult=null;

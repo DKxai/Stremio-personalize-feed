@@ -2,7 +2,7 @@ import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from 'node:cr
 import type { PrismaClient } from '@prisma/client';
 import { httpUrl } from './stream.js';
 
-export type Kind = 'sports' | 'aio';
+export type Kind = 'sports' | 'aio' | 'studio';
 type Links = Partial<Record<Kind,string>>;
 
 // The profile capability is random (32 bytes). Only its hash lives in User.
@@ -25,10 +25,12 @@ function open(text:string, secret:Buffer) {
 
 export function validateLink(input:string, kind:Kind, aioOrigin:string) {
   if (typeof input!=='string' || input.length>8192) throw Error('Invalid link');
-  const url = httpUrl(input.trim().replace(/^stremio:\/\//i,'https://'));
+  const url = httpUrl(input.trim().replace(/^stremio:\/\//i,'https://'),kind==='studio');
   if (url.search || !url.pathname.endsWith('/manifest.json') || url.pathname==='/manifest.json') throw Error('Invalid manifest');
   if (kind==='sports') {
     if (!['https://sports.highfly.to','https://sports.highfly.dev'].includes(url.origin)) throw Error('Invalid sports host');
+  } else if (kind==='studio') {
+    if (url.origin!==aioOrigin || !/^\/stremio\/(?:u\/[a-zA-Z0-9_.-]+|[0-9a-f-]{36}\/[a-zA-Z0-9_=-]+)(?:\/v\/[a-zA-Z0-9_@,.-]+)?\/manifest\.json$/i.test(url.pathname)) throw Error('Invalid studio profile');
   } else if (url.origin!==aioOrigin || !url.pathname.startsWith('/stremio/')) throw Error('Invalid AIO host');
   return url.href;
 }
@@ -42,7 +44,7 @@ export class Connections {
     this.ready ??= this.db.hubConnection.findMany({where:{userId}}).then(rows=>{
       for (const row of rows) {
         const kind=row.kind;
-        if (kind!=='sports' && kind!=='aio') continue;
+        if (kind!=='sports' && kind!=='aio' && kind!=='studio') continue;
         try {
           this.links[kind]=validateLink(open(row.ciphertext,key(token,userId,kind)),kind,this.aioOrigin);
         } catch { /* A changed host or damaged link must not disable the feed. */ }

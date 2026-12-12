@@ -76,14 +76,18 @@ export async function buildServer(db: PrismaClient, config: Config, providedMeta
     : config.demoMode ? new FixtureLibrary() : new UnconfiguredLibrary());
   const feed = new FeedService(library, new CommunitySignals(db), Date.now, store, metrics, Boolean(tmdb && config.homeWarm!==false));
   const warmer=new HomeWarmer(feed,id=>profiles.findById(id),metadata,metrics,config.hubProfileId,Boolean(tmdb && config.homeWarm!==false));
-  const router = (manifest=config.streamManifest) => new StreamRouter(config.sources ?? [],manifest,config.streamTimeoutMs,fetch,metrics);
+  const router = (manifest=config.streamManifest) => {
+    // Only a validated Studio identity may be routed to our own listener.
+    const local = config.studio && manifest ? 'http://127.0.0.1:'+config.port+new URL(manifest).pathname : manifest;
+    return new StreamRouter(config.sources ?? [],local,config.streamTimeoutMs,fetch,metrics,config.studio);
+  };
   let streams = router();
   let sports = config.sportsManifest ? new Sports(config.sportsManifest,config.sportsOrigins) : undefined;
   const frameSource = config.streamConfigure ? new URL(config.streamConfigure).origin : '';
   const connections = new Connections(db,frameSource,links=>{
     const sportLink = links.sports ?? config.sportsManifest;
     sports = sportLink ? new Sports(sportLink,config.sportsOrigins) : undefined;
-    streams = router(links.aio);
+    streams = router(config.studio ? links.studio : links.aio);
   });
   const settings = async (userId:string) => {
     const row = await db.hubSettings.findUnique({where:{userId}});
@@ -161,7 +165,7 @@ export async function buildServer(db: PrismaClient, config: Config, providedMeta
 
   app.get('/health', async () => {
     await db.$queryRaw`SELECT 1`;
-    return { status: 'ok', version: '0.7.0', build: 'personal-hub-sports-v2', metadata: library.mode, feedReady: library.mode === 'tmdb', storage: config.storageMode };
+    return { status: 'ok', version: '0.7.0', studio:Boolean(config.studio), build: 'personal-hub-sports-v2', metadata: library.mode, feedReady: library.mode === 'tmdb', storage: config.storageMode };
   });
   app.get('/', async (_request, reply) => reply.redirect('/configure'));
   app.get('/configure', async (_request, reply) => reply.type('text/html').send(configureHtml));
@@ -172,12 +176,13 @@ export async function buildServer(db: PrismaClient, config: Config, providedMeta
     genres: GENRES,
     titles: library.mode === 'fixtures' ? TITLES.map(({ id, type, name, year, genres }) => ({ id, type, name, year, genres })) : [],
     catalogs: CATALOGS, catalogViews: catalogViews(), languages: LANGUAGES.map(({ id, name }) => ({ id, name })), platforms: PLATFORMS.map(({ id, name }) => ({ id, name })), regions: REGIONS, origins: ORIGINS, defaults: feedPreferences(),
-    demo: library.mode === 'fixtures', source: library.mode, storage: config.storageMode, invitationRequired: Boolean(config.registrationKey),
+    studio:Boolean(config.studio), demo: library.mode === 'fixtures', source: library.mode, storage: config.storageMode, invitationRequired: Boolean(config.registrationKey),
   }));
   app.post<{ Body: { genres: string[]; favorites: string[]; watched?: string[]; registrationKey?: string } & Partial<FeedPreferences> }>('/api/profiles', {
     config: { rateLimit: { max: 5, timeWindow: '1 minute' } },
     schema: { body: { ...preferencesSchema, properties: { ...preferencesSchema.properties, watched: { type: 'array', maxItems: 50, uniqueItems: true, items: { type: 'string', pattern: '^tt[0-9]{7,10}$' } }, registrationKey: { type: 'string', maxLength: 256 } } } },
   }, async (request, reply) => {
+    if (config.studio && !config.registrationKey) throw httpError(403,'Use the Studio owner session');
     if (config.registrationKey && !sameSecret(request.body.registrationKey ?? '', config.registrationKey)) throw httpError(403, 'Invalid invitation code');
     const { genres, favorites } = request.body;
     if (!genres.length && !favorites.length && !request.body.watched?.length) throw httpError(400, 'Choose a genre, favorite or watched title');
@@ -218,7 +223,7 @@ export async function buildServer(db: PrismaClient, config: Config, providedMeta
     const profile=await authenticate(request.headers.authorization);
     if (!ownsHub(profile)) throw httpError(403,'Owner only');
     const {kind,manifest} = request.body ?? {};
-    if (kind!=='sports' && kind!=='aio') throw httpError(400,'Invalid provider');
+    if (kind!=='sports' && kind!==(config.studio?'studio':'aio')) throw httpError(400,'Invalid provider');
     await connections.update(profile.id,request.headers.authorization!.slice(7),kind,manifest);
     return {saved:manifest!==null};
   });
@@ -232,7 +237,7 @@ export async function buildServer(db: PrismaClient, config: Config, providedMeta
   app.get('/api/hub', async request => {
     const profile = await authenticate(request.headers.authorization);
     if (!ownsHub(profile)) return { streamEnabled: false, channelCount: 0, f1Count: 0 };
-    return { owner:true, connections:Object.keys(connections.links), providers:streams.list(), ...await settings(profile.id), sports:sports?.stats(),
+    return { owner:true, studio:Boolean(config.studio), connections:Object.keys(connections.links).filter(k=>k!== (config.studio?'aio':'studio')), providers:streams.list(), ...await settings(profile.id), sports:sports?.stats(),
       streamEnabled: streams.enabled, configureUrl: config.streamConfigure, channelCount: channels.length, f1Count: channels.filter(c => c.group === 'f1').length };
   });
   app.put<{ Body: { genres: string[]; favorites: string[] } & Partial<FeedPreferences> }>('/api/profile', {

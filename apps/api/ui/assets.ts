@@ -251,6 +251,15 @@ navigate('preferences',false);
   try {
     const initialPage=new URLSearchParams(location.search).get('page') || 'preferences';
     library=await api('/api/library');
+    if (library.studio) {
+      document.querySelector('[data-nav="aio"]').textContent='Personal Hub Studio';
+      $('engine-heading').textContent='Personal Hub Studio';
+    }
+    if (library.studio && candidate.length!==2) {
+      const session=await fetch('/personal/session',{method:'POST',headers:{'X-Personal-Hub':'1',Accept:'application/json'}});
+      if(!session.ok) {location.replace('/stremio/configure');return;}
+      token=(await session.json()).token;
+    }
     $('demo').textContent=library.source==='tmdb' ? 'Nguồn trực tiếp: TMDB. Xu hướng tuần được làm mới tự động; nền tảng được lọc theo khu vực. Phim mới dùng ngày phát hành, không phải ngày được thêm vào nền tảng.' : library.demo ? 'DEMO: dữ liệu mẫu. Các catalog xu hướng/mới để trống. Thêm TMDB token vào máy chủ để bật dữ liệu thật.' : 'Máy chủ chưa có TMDB_READ_ACCESS_TOKEN. Feed trực tiếp chưa sẵn sàng. Chủ server cần cấu hình token rồi khởi động lại.';
     $('storage').textContent=library.storage==='ephemeral' ? 'Dữ liệu trên ổ tạm sẽ mất khi redeploy. Cần ổ bền vững để giữ profile.' : '';
     const regionNames={US:'Hoa Kỳ · thư viện quốc tế',VN:'Việt Nam',KR:'Hàn Quốc',JP:'Nhật Bản',TW:'Đài Loan',HK:'Hồng Kông',SG:'Singapore',GB:'Anh',AU:'Úc',CA:'Canada'};

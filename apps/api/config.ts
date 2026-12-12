@@ -19,6 +19,7 @@ export interface Config {
   demoMode: boolean;
   homeWarm?: boolean;
   hubProfileId?: string;
+  studio?: boolean;
   streamManifest?: string;
   streamConfigure?: string;
   streamTimeoutMs?: number;
@@ -45,8 +46,9 @@ export function loadConfig(env = process.env): Config {
     sources: parseSources(env.STREAM_SOURCES_JSON,streamTimeoutMs),
     sportsManifest: env.SPORTS_MANIFEST_URL || undefined,
     sportsOrigins: env.SPORTS_HLS_ORIGINS?.split(',').map(x=>x.trim()).filter(Boolean),
-    streamManifest: env.AIOSTREAMS_MANIFEST_URL || undefined,
-    streamConfigure: env.AIOSTREAMS_CONFIGURE_URL ? httpUrl(env.AIOSTREAMS_CONFIGURE_URL).href : undefined,
+    studio:env.STUDIO_ENABLED==='true',
+    streamManifest:env.STUDIO_ENABLED==='true' ? undefined : env.AIOSTREAMS_MANIFEST_URL || undefined,
+    streamConfigure: env.STUDIO_ENABLED==='true' ? url.origin+'/stremio/configure' : env.AIOSTREAMS_CONFIGURE_URL ? httpUrl(env.AIOSTREAMS_CONFIGURE_URL).href : undefined,
     streamTimeoutMs, channels: parseChannels(env.LIVE_CHANNELS_JSON || '[]'),
     tvdbKey: env.TVDB_API_KEY, tvdbPin: env.TVDB_PIN,
     tmdbToken: env.TMDB_READ_ACCESS_TOKEN || '', tmdbApiKey: env.TMDB_API_KEY || '', demoMode: env.DEMO_MODE === 'true',

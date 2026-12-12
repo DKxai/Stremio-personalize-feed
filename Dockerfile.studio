@@ -1,0 +1,49 @@
+FROM rust:1.99-slim-trixie AS engine
+WORKDIR /src
+COPY studio/native/engine/ ./
+ENV CARGO_PROFILE_RELEASE_DEBUG=0 CARGO_PROFILE_RELEASE_STRIP=true
+RUN apt-get update && apt-get install -y --no-install-recommends g++ libc6-dev ca-certificates \
+    && cargo build --release --locked --bin aiostreams-engine
+
+FROM golang:1.26-trixie AS http
+WORKDIR /src
+COPY studio/native/http/ ./
+RUN CGO_ENABLED=0 go build -mod=readonly -trimpath -o /out/impersonate ./cmd/impersonate
+
+FROM node:24-trixie-slim AS build
+WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ git openssl ca-certificates ffmpeg fonts-dejavu-core \
+    && npm install -g pnpm@11.25.0
+COPY package*.json tsconfig.json ./
+COPY prisma ./prisma
+RUN npm ci
+COPY apps ./apps
+COPY packages ./packages
+COPY scripts ./scripts
+COPY studio ./studio
+COPY tests/standalone.mjs ./tests/
+ENV CI=true
+RUN npm run build:studio && npm prune --omit=dev \
+    && cd studio && rm -rf node_modules packages/*/node_modules \
+    && pnpm install --prod --frozen-lockfile
+COPY --from=engine /src/target/release/aiostreams-engine ./studio/bin/aiostreams-engine
+COPY --from=http /out/impersonate ./studio/bin/impersonate
+RUN npm run test:studio
+
+FROM node:24-trixie-slim
+LABEL org.opencontainers.image.source="https://github.com/DKxai/Stremio-personalize-feed" \
+      org.opencontainers.image.licenses="AGPL-3.0-only"
+WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates ffmpeg \
+    && rm -rf /var/lib/apt/lists/* && mkdir /app/data && chown node:node /app/data
+COPY --from=build /app/package.json ./
+COPY --from=build /app/node_modules ./node_modules
+COPY --from=build /app/dist ./dist
+COPY --from=build /app/scripts ./scripts
+COPY --from=build /app/prisma ./prisma
+COPY --from=build /app/studio ./studio
+ENV NODE_ENV=production STUDIO_ENABLED=true PORT=7000 HOST=0.0.0.0 STORAGE_MODE=persistent
+USER node
+EXPOSE 7000
+HEALTHCHECK --interval=30s --timeout=5s --start-period=45s CMD node -e "fetch('http://127.0.0.1:'+(process.env.SERVER_PORT||process.env.PORT||7000)+'/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+CMD ["node","scripts/start.mjs"]

@@ -87,10 +87,10 @@ export function selectStreams(groups: {name:string; streams:Stream[]}[], rules:R
 export class StreamRouter {
   private readonly providers;
   private readonly providerMetrics = new PerformanceMetrics();
-  constructor(sources:Source[], aio:string|undefined, private timeout=12000, fetcher=fetch, private metrics=new PerformanceMetrics()) {
-    const all = aio ? [{id:'aio', name:'AIOStreams', manifest:aio, tier:1, timeoutMs:timeout}, ...sources] : sources;
+  constructor(sources:Source[], aio:string|undefined, private timeout=12000, fetcher=fetch, private metrics=new PerformanceMetrics(), studio=false) {
+    const all = aio ? [{id:'aio', name:studio?'Personal Hub Studio':'AIOStreams', manifest:aio, tier:1, timeoutMs:timeout}, ...sources] : sources;
     this.providers = all.map(({manifest,...source})=>({
-      ...source, bridge:new StreamBridge(manifest,source.timeoutMs,fetcher,metrics,Math.floor(48/all.length)),
+      ...source, bridge:new StreamBridge(manifest,source.timeoutMs,fetcher,metrics,Math.floor(48/all.length),studio && source.id==='aio'),
     }));
   }
   get enabled() { return this.providers.length > 0; }
