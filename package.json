@@ -23,17 +23,17 @@
   },
   "scripts": {
     "dev": "node --env-file-if-exists=.env --import tsx apps/api/main.ts",
-    "build": "prisma generate && tsc",
-    "build:studio": "npm run build && node scripts/build-studio.mjs",
-    "build:full": "npm run build && node scripts/build-studio.mjs --native",
-    "test:studio": "node --test tests/standalone.mjs",
+    "build": "node scripts/botkeep.mjs",
+    "build:studio": "node scripts/botkeep.mjs --studio",
+    "test:studio": "npm run build:studio && node --test tests/standalone.mjs",
     "typecheck": "prisma generate && tsc --noEmit",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate deploy",
     "start": "node --env-file-if-exists=.env scripts/start.mjs",
     "test": "node --import tsx --test --test-concurrency=1 tests/*.test.ts",
     "check": "npm run typecheck && npm test && npm run build",
-    "backup": "node --env-file-if-exists=.env scripts/backup.mjs"
+    "backup": "node --env-file-if-exists=.env scripts/backup.mjs",
+    "verify:botkeep": "node scripts/botkeep.mjs --verify"
   },
   "overrides": {
     "deepmerge-ts": "8.0.0",

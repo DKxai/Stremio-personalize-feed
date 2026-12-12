@@ -1,6 +1,9 @@
+import {prepare} from './botkeep.mjs';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, closeSync, openSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
+
+prepare(process.env.STUDIO_ENABLED==='true');
 
 // Prisma resolves relative SQLite paths against prisma/schema.prisma.
 if (process.env.STUDIO_ENABLED==='true') {

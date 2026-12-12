@@ -1,0 +1,59 @@
+{
+  "source": "594537926e811ed811feaf91fbb2ee0d0c30e541",
+  "dependencies": {
+    "studio/package.json": "ed94d929d83659c36407f80fe913db6cd06f17fb50dda2507b8d9397423b662c",
+    "studio/pnpm-lock.yaml": "4399536ec0416513226844420a7208c54f3bcbb5352fa1d93e60f184b8b33a22",
+    "studio/pnpm-workspace.yaml": "97c08e27f6cb80ecd6728cdc409dcbaa440395bdc7af3f0313a8293bef5955c1",
+    "studio/packages/core/package.json": "1cfa6652ccd3da550503dd60265152c06b726b2e31a4d9481d43b79ee884ab78",
+    "studio/packages/server/package.json": "6569ef85194695326c2c5b66fb216f55e910368942baceb64c82c32b71250623",
+    "studio/packages/frontend/package.json": "527312432dbe3bf75ddb90b8f177847487fe23b15bcb83066b74d5e2209ab201",
+    "studio/packages/web/package.json": "8d3d2ca2b81ba567cd717396d0dcd4681d4b731643fa5a2fceb3a5b3201908e3",
+    "studio/packages/ui/package.json": "7628c385520714007400182ba345b428c50f59c35b6f40931e01e87a1fcc0e52",
+    "studio/patches/@radix-ui__react-select@2.4.1.patch": "d5877dfee3b4986948b7211090292e1dd527de7c82a67db13ee2e5d39700d1e7",
+    "studio/patches/stremthru.patch": "5d59636029f2455cfc103c8b8206ce24ff67c7f7f77e6fb8ea3f65dca52105dd"
+  },
+  "bundles": [
+    {
+      "name": "feed",
+      "studio": false,
+      "parts": [
+        "runtime/feed-0.br"
+      ],
+      "sha256": "6bc6df8dce3e38370c9b76c5028c34b13f35238169b002f74aa8f7c50ee66eeb"
+    },
+    {
+      "name": "core",
+      "studio": true,
+      "parts": [
+        "runtime/core-0.br"
+      ],
+      "sha256": "5e0c7156de856719c7008da9594341368f2e4ba143bca3a5bbeb51064fb35160"
+    },
+    {
+      "name": "server",
+      "studio": true,
+      "parts": [
+        "runtime/server-0.br"
+      ],
+      "sha256": "1679ec02962127dae7e9fb710bb2424e0d7297bff1870d28769b894f93c89769"
+    },
+    {
+      "name": "frontend",
+      "studio": true,
+      "parts": [
+        "runtime/frontend-0.br"
+      ],
+      "sha256": "8373166065eef7ca3800d23b40f29c645a05ce565fa07dd7bfdf2caf9e824380"
+    },
+    {
+      "name": "web",
+      "studio": true,
+      "parts": [
+        "runtime/web-0.br",
+        "runtime/web-1.br",
+        "runtime/web-2.br"
+      ],
+      "sha256": "992dbda161dd5e8ab3aaf765b9f9b82046def3465b6bf68f40c98cc58876030a"
+    }
+  ]
+}
