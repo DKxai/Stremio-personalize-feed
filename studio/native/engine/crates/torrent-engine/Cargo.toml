@@ -1,0 +1,21 @@
+[package]
+name = "torrent-engine"
+description = "Runs the torrent session on native sockets and threads"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+flate2.workspace = true
+log.workspace = true
+mio.workspace = true
+net.workspace = true
+serde_json.workspace = true
+stream.workspace = true
+torrent.workspace = true
+ureq.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
