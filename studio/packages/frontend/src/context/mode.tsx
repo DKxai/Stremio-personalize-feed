@@ -18,9 +18,9 @@ export function ModeProvider({ children }: { children: React.ReactNode }) {
   const [mode, setModeState] = React.useState<Mode>(() => {
     if (typeof window !== 'undefined') {
       const savedMode = localStorage.getItem(MODE_STORAGE_KEY);
-      return (savedMode as Mode) || 'noob';
+      return (savedMode as Mode) || 'pro';
     }
-    return 'noob';
+    return 'pro';
   });
 
   const [isFirstTime, setIsFirstTimeState] = React.useState<boolean>(() => {

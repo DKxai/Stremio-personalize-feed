@@ -821,6 +821,8 @@ export interface InstallProps {
   variantSelector?: React.ReactNode;
 }
 
+// Personal Hub · 2026-12-12. Directly bind the selected Studio configuration.
+import { PersonalFeedLink } from '@/app/configure/personal-feed';
 export function StremioInstall({
   encodedManifest,
   manifestUrl,
@@ -899,6 +901,7 @@ export function StremioInstall({
               ' Your alias stands in for the UUID and password; the long URL still works.'}
           </p>
           <CompatibleClientLogos />
+          <PersonalFeedLink manifest={manifestUrl} />
         </div>
       </div>
     </div>

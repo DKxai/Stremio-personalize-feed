@@ -78,6 +78,7 @@ import {
   stremioMetaRateLimiter,
   stremioCatalogRateLimiter,
   stremioSubtitleRateLimiter,
+  requireAdmin,
   requireSessionIfAuthRequired,
 } from './middlewares/index.js';
 import { isTrustedIp } from './middlewares/ip.js';
@@ -107,6 +108,16 @@ export const staticRoot = path.join(__dirname, './static');
 
 app.use(ipMiddleware);
 app.use(loggerMiddleware);
+// Personal Hub · 2026-12-12. Same-origin admin bootstrap, never a public token endpoint.
+app.post('/personal/session', requireAdmin, (req,res)=>{
+  if (req.get('origin')!==appConfig.bootstrap.baseUrl || req.get('x-personal-hub')!=='1' ||
+      !app.locals.personalFeedToken) {
+    res.sendStatus(403);
+    return;
+  }
+  res.set('Cache-Control','private, no-store').json({token:app.locals.personalFeedToken});
+});
+app.get('/studio.webmanifest', (_req,res)=>res.sendFile(path.join(frontendRoot,'manifest.json')));
 app.use((_req, res, next) => {
   if (!appConfig.branding.allowSearchIndexing) {
     res.setHeader('X-Robots-Tag', 'noindex');

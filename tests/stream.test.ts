@@ -102,3 +102,23 @@ test('quick search skips filtered answers, returns before stragglers and support
   const all=await router.get('series','tt1234567:1:1',{...rules,quick:false});
   assert.deepEqual(all.map(s=>s.name),['slow','fast']);
 });
+
+test('local Studio resolves an alias once and only to the original episode',async()=>{
+  const base='http://127.0.0.1:7000';
+  const path='/stremio/12345678-1234-1234-1234-123456789abc/key/v/hd/stream/series/tt1234567:1:2.json';
+  for (const location of [path, 'https://other.example'+path, path.replace(':2.',':3.'),path+'?debug=1','/api/profile']) {
+    let calls=0;
+    const bridge=new StreamBridge(base+'/stremio/u/example/v/hd/manifest.json',1000,async (input,options)=>{
+      calls++;
+      if (calls===1) {
+        assert.equal(options?.redirect,'manual');
+        return new Response(null,{status:302,headers:{location}});
+      }
+      assert.equal(options?.redirect,'error');
+      assert.equal(String(input),base+path);
+      return Response.json({streams:[{url:'https://media.example/episode'}]});
+    },undefined,48,true);
+    assert.equal((await bridge.get('series','tt1234567:1:2')).length,location===path?1:0);
+    assert.equal(calls,location===path?2:1);
+  }
+});

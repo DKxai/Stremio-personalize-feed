@@ -256,7 +256,7 @@ export function ConfigTemplatesModal({
     switch (step) {
       case 'welcome':
         return {
-          title: 'Set up AIOStreams',
+          title: 'Set up Personal Hub',
           description: 'Two minutes to a working addon. Pick a starting point.',
           body: (
             <WelcomeStep

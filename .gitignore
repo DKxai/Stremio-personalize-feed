@@ -12,3 +12,10 @@ coverage/
 
 .deploy/
 release-*.mjs
+
+# Studio build outputs
+*.tsbuildinfo
+studio/resources/metadata.json
+studio/bin/
+studio/native/engine/target/
+reports/

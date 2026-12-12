@@ -1,4 +1,6 @@
+// Personal Hub · 2026-12-12. Shared Studio navigation and recommendations.
 import React from 'react';
+import { PersonalFeed } from './personal-feed';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import type { IconType } from 'react-icons';
@@ -144,7 +146,9 @@ function PageList({
   current,
   variant,
   changed,
+  personal,
 }: {
+  personal: (view:string)=>void;
   current: PageId | null;
   variant: 'sidebar' | 'rows';
   changed: ReadonlySet<PageId>;
@@ -163,9 +167,13 @@ function PageList({
   }));
   return (
     <NavList
-      groups={groups}
+      groups={[...groups, {label:'Personal Hub', items:[
+        {id:'feed',title:'Dành cho bạn',icon:BiHeart},
+        {id:'sports',title:'Live & Replay',icon:BiTv},
+        {id:'monitor',title:'Performance',icon:BiBarChartAlt2},
+      ]}]}
       current={current}
-      onOpen={(page) => setPage(page as PageId)}
+      onOpen={(page) => ['feed','sports','monitor'].includes(page) ? personal(page) : setPage(page as PageId)}
       variant={variant}
     />
   );
@@ -201,9 +209,13 @@ function Footer({
 }) {
   const navigate = useNavigate();
   const { isSignedIn, toggleSession } = useConfigAuth();
+  const {status}=useStatus();
+  const revision=status?.commit || '';
+  const source='https://github.com/DKxai/Stremio-personalize-feed/tree/'+(/^[0-9a-f]{7,40}$/.test(revision)?revision:'feat/standalone-hub');
   return (
     <SidebarFooter
       items={[
+        { label: 'Source · AGPL-3.0', icon: BiCollection, onClick: () => window.open(source, '_blank','noreferrer') },
         {
           label: 'Dashboard',
           icon: BiGridAlt,
@@ -277,6 +289,7 @@ export function ConfigureLayout() {
   const wide = useMediaQuery(WIDE_LAYOUT);
   const phone = useMediaQuery(PHONE_LAYOUT);
   const changed = useChangedPages();
+  const [view,personal] = React.useState('');
   const info = PAGES[page];
   const body = React.useRef<HTMLDivElement>(null);
   const toc = useToc(body, `${page}:${pageTab}:${listed}`);
@@ -297,6 +310,7 @@ export function ConfigureLayout() {
     <DonateButton onClick={donation.open} className={cn(phone && '-mr-2')} />
   );
 
+  if (view) return <PersonalFeed view={view} back={()=>personal('')} />;
   if (phone && listed) {
     return (
       <PhoneMenu
@@ -307,7 +321,7 @@ export function ConfigureLayout() {
       >
         {search}
         <DraftRestoreBanner />
-        <PageList current={null} variant="rows" changed={changed} />
+        <PageList personal={personal} current={null} variant="rows" changed={changed} />
         <Footer onDonate={donation.open} donate={false} />
         <DonationModal open={donation.isOpen} onOpenChange={donation.toggle} />
       </PhoneMenu>
@@ -331,7 +345,7 @@ export function ConfigureLayout() {
           search={{ label: 'Search settings', onOpen: openSearch }}
           footer={<Footer onDonate={donation.open} />}
         >
-          <PageList current={page} variant="sidebar" changed={changed} />
+          <PageList personal={personal} current={page} variant="sidebar" changed={changed} />
         </ShellSidebar>
       )}
       <main className="flex min-w-0 flex-1 flex-col">
@@ -379,6 +393,10 @@ export function ConfigureLayout() {
               className="space-y-6"
               {...(fadeIn ? {} : { initial: false })}
             >
+              {page==='home' && <div className="flex flex-wrap gap-2">
+                <Button rounded onClick={()=>personal('feed')}>Dành cho bạn</Button>
+                <Button rounded intent="gray-outline" onClick={()=>personal('sports')}>Live &amp; Replay</Button>
+              </div>}
               <PageBody page={page} />
             </PageWrapper>
           </div>

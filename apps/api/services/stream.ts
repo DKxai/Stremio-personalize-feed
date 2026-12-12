@@ -28,7 +28,7 @@ export class StreamBridge {
   private active = 0;
   private readonly base?: URL;
   private readonly timeout:AdaptiveTimeout;
-  constructor(manifest?: string, private readonly timeoutMs = 12_000, private readonly fetcher: typeof fetch = fetch, private readonly metrics = new PerformanceMetrics(), cacheSize=48) {
+  constructor(manifest?: string, private readonly timeoutMs = 12_000, private readonly fetcher: typeof fetch = fetch, private readonly metrics = new PerformanceMetrics(), cacheSize=48, private readonly localStudio=false) {
     this.cache=new TtlCache<Stream[]>(cacheSize,15_000);
     this.timeout=new AdaptiveTimeout(timeoutMs,Math.ceil(timeoutMs*.8),timeoutMs);
     if (manifest) {
@@ -61,7 +61,20 @@ export class StreamBridge {
       let outcome:'success'|'timeout'|'error'='error';let validResponse=false;
       try {
         const url = new URL('stream/' + type + '/' + encodeURIComponent(id) + '.json', this.base);
-        const response = await this.fetcher(url, { signal, redirect: 'error', headers: { accept: 'application/json' } });
+        const alias=this.localStudio && url.pathname.startsWith('/stremio/u/');
+        const options={signal,headers:{accept:'application/json'}};
+        let response=await this.fetcher(url,{...options,redirect:alias?'manual':'error'});
+        // The local Studio resolves a short name to one concrete configuration.
+        // Only allow one hop to the same resource on our own listener.
+        if (alias && response.status===302) {
+          await response.body?.cancel();
+          const dest=new URL(response.headers.get('location') ?? '',url);
+          const target=dest.pathname.match(/^\/stremio\/[0-9a-f-]{36}\/[a-zA-Z0-9_=-]+(\/.*)$/i);
+          const suffix=url.pathname.replace(/^\/stremio\/u\/[^/]+/,'');
+          if (dest.origin!==url.origin || dest.username || dest.password || dest.search || dest.hash ||
+              !target?.[1] || decodeURIComponent(target[1])!==decodeURIComponent(suffix)) return [];
+          response=await this.fetcher(dest,{...options,redirect:'error'});
+        }
         if (!response.ok) { await response.body?.cancel(); if (response.status === 429 || response.status >= 500) this.cooldownUntil = Date.now() + 3000; return []; }
         // Bound the untrusted response even when Content-Length is missing.
         const reader = response.body?.getReader();

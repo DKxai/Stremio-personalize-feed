@@ -1,6 +1,6 @@
 {
-  "name": "AIOStreams",
-  "short_name": "AIO",
+  "name": "Personal Hub Studio",
+  "short_name": "Studio",
   "icons": [
     {
       "src": "/web-app-manifest-192x192.png",

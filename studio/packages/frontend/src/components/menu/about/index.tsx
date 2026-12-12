@@ -17,13 +17,11 @@ import {
 import { useQuery } from '@tanstack/react-query';
 import { ReleaseChannel } from '@/lib/changelog';
 import { docsChangelogQuery } from '@/lib/queries';
-import { useReleases } from '@/components/shared/releases/use-releases';
 
 import { AboutHero } from './_components/hero';
 import { GetStartedCard } from './_components/get-started-card';
 import { FeaturedSetups } from './_components/featured-setups';
 import { Resources } from './_components/resources';
-import { WhatsNew } from './_components/whats-new';
 import { InstanceUpdatedModal } from './_components/instance-updated-modal';
 import { CustomizeModal } from './_components/customize-modal';
 import { UpdatesModal, type UpdateRow } from './_components/updates-modal';
@@ -66,7 +64,7 @@ export function AboutContent() {
   const [deepLinkTemplateId, setDeepLinkTemplateId] = React.useState<
     string | undefined
   >();
-  const docs = useQuery(docsChangelogQuery);
+  const docs = useQuery({...docsChangelogQuery,enabled:false});
   const docsEntries = docs.data ?? [];
 
   const hasOpenedUpdateModalRef = React.useRef(false);
@@ -76,7 +74,7 @@ export function AboutContent() {
     userData.addonName || status?.settings?.addonName || 'AIOStreams';
   const addonDescription =
     userData.addonDescription ||
-    'AIOStreams brings your Stremio addons, debrid services and Usenet together into one list, filtered, sorted and formatted your way, and plays it in Stremio or in its own apps for every screen.';
+    'Chọn phim theo gu, theo dõi thể thao và quản lý nguồn phát trên máy chủ của bạn.';
   const version = status?.tag || 'Unknown';
   const channel: ReleaseChannel =
     status?.channel ?? (version.startsWith('v') ? 'stable' : 'nightly');
@@ -84,7 +82,6 @@ export function AboutContent() {
   const discordUrl = 'https://discord.viren070.me';
   const customHtml = status?.settings?.customHtml;
 
-  const releases = useReleases(version, channel, true);
 
   const hasConfig =
     (userData.presets ?? []).length > 0 ||
@@ -102,14 +99,9 @@ export function AboutContent() {
     loader.loadTemplates();
   }, []);
 
-  // A first-time visitor lands straight in the setup flow rather than being
-  // asked to classify themselves before they have seen anything.
+  // Keep the settings and personalized feed accessible on first launch.
   React.useEffect(() => {
-    if (isFirstTime && !uuid) {
-      setStartAtWelcome(true);
-      templatesModal.open();
-      setIsFirstTime(false);
-    }
+    if (isFirstTime && !uuid) setIsFirstTime(false);
   }, []);
 
   React.useEffect(() => {
@@ -355,15 +347,6 @@ export function AboutContent() {
           loading={loader.loadingTemplates}
           onOpen={(template) => openSetup({ template })}
           onBrowseAll={() => openSetup()}
-        />
-
-        <WhatsNew
-          version={version}
-          baseVersion={status?.version}
-          channel={channel}
-          releases={releases}
-          docsEntries={docsEntries}
-          docsLoading={docs.isLoading}
         />
 
         <Resources

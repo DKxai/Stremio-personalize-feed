@@ -1,3 +1,5 @@
+// Personal Hub modification 2026-12-12 · shared HTTP listener and Feed lifecycle.
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import app from './app.js';
 import {
   attachJellyfinWebSocket,
@@ -489,7 +491,10 @@ async function initialiseAuth() {
   await initialiseOidc();
 }
 
-async function start() {
+let closeFeed: (() => Promise<void>) | undefined;
+export async function start(dispatch?: (req: IncomingMessage, res: ServerResponse) => boolean,
+  onClose?: () => Promise<void>) {
+  closeFeed = onClose;
   try {
     startMetricsHistory();
     await initialiseDatabase();
@@ -499,10 +504,14 @@ async function start() {
     await initialiseTemplates();
     logStartupInfo();
     await initialiseRedis();
-    await initialiseAnimeDatabase();
-    await initialiseSeaDexDataset();
-    await initialiseSceneMappingDataset();
-    await initialiseIdMappingDataset();
+    const warmDatasets = async () => {
+      await initialiseAnimeDatabase();
+      await initialiseSeaDexDataset();
+      await initialiseSceneMappingDataset();
+      await initialiseIdMappingDataset();
+    };
+    if (dispatch) void warmDatasets().catch(() => logger.warn('Dataset refresh failed'));
+    else await warmDatasets();
     RegexAccess.initialise();
     SelAccess.initialise();
     await initialiseProwlarr();
@@ -542,11 +551,14 @@ async function start() {
     void torrentEngine();
     await startNfsShare();
     await startFuseMount();
-    const server = app.listen(appConfig.bootstrap.port, (error) => {
-      if (error) {
-        logger.error('Failed to start server:', error);
-        process.exit(1);
-      }
+    const server = createServer((req, res) => {
+      if (!dispatch?.(req, res)) app(req, res);
+    });
+    server.once('error', (error) => {
+      logger.error('Failed to start server:', error);
+      process.exit(1);
+    });
+    server.listen(appConfig.bootstrap.port, dispatch ? (process.env.HOST || '0.0.0.0') : '::', () => {
       logger.info(
         `Server running on port ${appConfig.bootstrap.port}: ${JSON.stringify(server.address())}`
       );
@@ -554,6 +566,7 @@ async function start() {
     });
     attachJellyfinWebSocket(server);
     attachPartyRelay(server);
+    return server;
   } catch (error) {
     if (error instanceof ConfigStartupError) throw error;
     logger.error('Failed to start server:', error);
@@ -562,6 +575,7 @@ async function start() {
 }
 
 async function shutdown() {
+  await closeFeed?.();
   TaskManager.stopAll();
   stopMetricsHistory();
   await stopFuseMount().catch(() => undefined);
@@ -603,7 +617,7 @@ process.on('SIGINT', async () => {
   process.exit(0);
 });
 
-start().catch((error) => {
+if (process.env.PERSONAL_HUB_EMBEDDED !== 'true') start().catch((error) => {
   if (error instanceof ConfigStartupError) {
     // The message is already a pre-formatted human-friendly banner — print
     // it verbatim and exit 1 without dumping a node stack trace.

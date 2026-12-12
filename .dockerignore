@@ -7,3 +7,15 @@ data
 *.db
 *.db-*
 coverage
+**/node_modules
+**/dist
+**/target
+**/.env*
+**/*.db*
+**/*.sqlite*
+**/*.log
+**/*.tsbuildinfo
+studio/bin
+studio/resources/metadata.json
+reports
+.deploy

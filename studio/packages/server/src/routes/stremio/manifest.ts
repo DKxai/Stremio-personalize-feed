@@ -53,7 +53,7 @@ const manifest = async (config?: UserData): Promise<Manifest> => {
     }, [] as string[]),
     logo:
       config?.addonLogo ||
-      `https://raw.githubusercontent.com/Viren070/AIOStreams/refs/heads/main/packages/frontend/public/logo${
+      `${appConfig.bootstrap.baseUrl}/logo${
         appConfig.branding.alternateDesign ? '_alt' : ''
       }.png`,
     background: config?.addonBackground,

@@ -88,7 +88,7 @@ export const PAGE_GROUPS: { label?: string; pages: PageId[] }[] = [
   { pages: ['home'] },
   { label: 'Sources', pages: ['services', 'addons', 'catalogs'] },
   { label: 'Streams', pages: ['filters', 'results', 'formatter', 'playback'] },
-  { label: 'AIOStreams app', pages: ['app', 'profiles'] },
+  { label: 'Personal Hub app', pages: ['app', 'profiles'] },
   { label: 'Install', pages: ['stremio', 'other-apps'] },
   { label: 'Manage', pages: ['configuration', 'advanced', 'stats'] },
 ];
