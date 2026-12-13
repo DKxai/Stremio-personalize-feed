@@ -33,6 +33,8 @@ export interface AIOStreamsOptions {
   skipFailedAddons?: boolean;
   increasedManifestTimeout?: boolean;
   bypassManifestCache?: boolean;
+  /** A single-resource request can skip addons explicitly disabled for it. */
+  resource?: 'catalog' | 'meta' | 'stream';
   /** Which client path this engine serves, for media info probes. */
   path?: 'stremio' | 'jellyfin';
 }

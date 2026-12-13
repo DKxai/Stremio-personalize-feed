@@ -51,7 +51,7 @@ router.get(
         return;
       }
 
-      const aiostreams = new AIOStreams(req.userData);
+      const aiostreams = new AIOStreams(req.userData, { resource: 'meta' });
       await aiostreams.initialise();
 
       const meta = await aiostreams.getMeta(type, id);

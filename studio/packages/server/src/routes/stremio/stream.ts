@@ -8,6 +8,7 @@ import {
   Cache,
   IdParser,
 } from '@aiostreams/core';
+import { forStreamRequest } from '../../utils/quick-streams.js';
 import { trackResource } from '../../middlewares/analytics.js';
 
 const router: Router = Router();
@@ -51,7 +52,15 @@ router.get(
     try {
       const { type, id } = req.params;
 
-      const aiostreams = await new AIOStreams(req.userData).initialise();
+      const data = forStreamRequest(
+        req.userData,
+        type,
+        id,
+        process.env.PERSONAL_HUB_EMBEDDED === 'true' &&
+          process.env.STUDIO_RD_QUICK !== 'false' &&
+          req.get('X-Personal-Hub-Quick') !== '0'
+      );
+      const aiostreams = await new AIOStreams(data, { resource: 'stream' }).initialise();
 
       const disableAutoplay = await aiostreams.shouldStopAutoPlay(type, id);
 

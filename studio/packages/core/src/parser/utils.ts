@@ -345,6 +345,19 @@ export function preprocessTitle(
   let preprocessedTitle = parsedTitle;
   const index = getTitleIndex(titles);
 
+  // Bilingual releases often put the original script next to the English
+  // or romanised title. Accept a concatenation only if BOTH names are known.
+  if (/[\p{Script=Han}\p{Script=Hangul}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(parsedTitle)) {
+    const full = normaliseTitle(parsedTitle);
+    const known = index.normalised ??= new Set(titles.map(normaliseTitle));
+    if (known.has(full)) return parsedTitle;
+    for (const title of known) {
+      if (!title || !full.startsWith(title)) continue;
+      const tail = full.slice(title.length);
+      if (tail && known.has(tail)) return titles.find((t) => normaliseTitle(t) === title)!;
+    }
+  }
+
   for (const [i, pattern] of SEPARATOR_PATTERNS.entries()) {
     const match = preprocessedTitle.match(pattern);
 
@@ -359,7 +372,11 @@ export function preprocessTitle(
         const parts = preprocessedTitle.split(pattern);
         if (parts.length > 1 && parts[0]?.trim()) {
           const originalTitle = preprocessedTitle;
-          preprocessedTitle = parts[0].trim();
+          const known = index.normalised ??= new Set(titles.map(normaliseTitle));
+          // The translated alias after a slash or AKA can be the only one
+          // present in the provider metadata.
+          preprocessedTitle = (parts.find((part) => part?.trim() && known.has(normaliseTitle(part)))
+            ?? parts[0]).trim();
           logger.silly(
             `Updated title from "${originalTitle}" to "${preprocessedTitle}"`
           );
@@ -385,7 +402,7 @@ function collapseDigraphs(text: string): string {
 
 export function normaliseTitle(title: string) {
   return collapseDigraphs(
-    foldToAscii(title)
+    foldToAscii(title.normalize('NFKC'))
       .replace(/&/g, 'and')
       .replace(/[^\p{L}\p{N}+]/gu, '')
       .toLowerCase()

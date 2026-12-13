@@ -297,25 +297,17 @@ export class StremThruService
     sid?: string,
     checkOwned: boolean = true
   ): Promise<DebridDownload[]> {
-    let libraryHashes = new Set<string>();
-    let failedHashes = new Set<string>();
-    if (checkOwned) {
-      try {
-        const libraryItems = await this.listMagnets();
-        for (const item of libraryItems) {
-          if (item.hash && ['failed', 'invalid'].includes(item.status)) {
-            failedHashes.add(item.hash.toLowerCase());
-          } else if (item.hash) {
-            libraryHashes.add(item.hash.toLowerCase());
-          }
-        }
-      } catch (error) {
-        logger.warn(
-          `Failed to list library magnets for checkOwned on ${this.serviceName}`,
-          { error: (error as Error).message }
-        );
-      }
-    }
+    // Ownership and availability are independent requests. A cold library can
+    // take several pages. Start it now and join only when annotating results.
+    const owned = checkOwned
+      ? this.listMagnets().catch((error) => {
+          logger.warn(
+            `Failed to list library magnets for checkOwned on ${this.serviceName}`,
+            { error: (error as Error).message }
+          );
+          return [];
+        })
+      : Promise.resolve([]);
 
     const cachedResults: DebridDownload[] = [];
     let newResults: DebridDownload[] = [];
@@ -386,17 +378,21 @@ export class StremThruService
         throw error;
       }
     }
-    const allResults = [...cachedResults, ...newResults];
-
-    for (const item of allResults) {
-      if (item.hash && failedHashes.has(item.hash.toLowerCase())) {
-        item.status = 'failed';
-      } else if (item.hash && libraryHashes.has(item.hash.toLowerCase())) {
-        item.library = true;
-      }
+    const libraryHashes = new Set<string>();
+    const failedHashes = new Set<string>();
+    for (const item of await owned) {
+      if (!item.hash) continue;
+      const failed = ['failed', 'invalid'].includes(item.status);
+      (failed ? failedHashes : libraryHashes).add(item.hash.toLowerCase());
     }
 
-    return allResults;
+    // Availability is shared. Never mutate a cached item with per-user state.
+    return [...cachedResults, ...newResults].map((item) => {
+      const hash = item.hash?.toLowerCase();
+      if (hash && failedHashes.has(hash)) return { ...item, status: 'failed' as const };
+      if (hash && libraryHashes.has(hash)) return { ...item, library: true };
+      return item;
+    });
   }
 
   public async addMagnet(magnet: string): Promise<DebridDownload> {
@@ -520,11 +516,11 @@ export class StremThruService
     cacheKey: string,
     limit: number
   ): Promise<void> {
-    const lockKey = `st:library:refresh:${cacheKey}`;
+    // Refresh atomically. Home and stream lookups can keep using the last good list.
+    const lockKey = `st:library:${cacheKey}`;
     await DistributedLock.getInstance().withLock(
       lockKey,
       async () => {
-        await StremThruService.libraryCache.delete(cacheKey);
         return this.fetchAndCacheMagnets(cacheKey, limit);
       },
       { type: 'memory', timeout: 1000 }
@@ -801,11 +797,11 @@ export class StremThruService
     cacheKey: string,
     limit: number
   ): Promise<void> {
-    const lockKey = `st:library:refresh:${cacheKey}`;
+    // Refresh atomically. Home and stream lookups can keep using the last good list.
+    const lockKey = `st:library:${cacheKey}`;
     await DistributedLock.getInstance().withLock(
       lockKey,
       async () => {
-        await StremThruService.libraryCache.delete(cacheKey);
         return this.fetchAndCacheNzbs(cacheKey, limit);
       },
       { type: 'memory', timeout: 1000 }

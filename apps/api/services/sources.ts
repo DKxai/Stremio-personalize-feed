@@ -101,6 +101,10 @@ export class StreamRouter {
       movieTimeoutMs:stats[0]?.movieTimeoutMs ?? this.timeout, seriesTimeoutMs:stats[0]?.seriesTimeoutMs ?? this.timeout};
   }
   async get(type:string, id:string, rules:Rules) {
+    // Studio cannot evaluate the outer Hub's filters. Let it finish a full
+    // search whenever a later filter could remove or reorder its first hits.
+    const quickStudio = rules.quick && !rules.exclude.trim() && !rules.prefer.trim()
+      && !rules.maxGB && !rules.resolution && rules.sort==='source';
     const deadline = Date.now() + this.timeout;
     const tiers = [1,2,3].map(tier=>this.providers.filter(p => !rules.disabled.includes(p.id) &&
         (Object.hasOwn(rules.tiers,p.id) ? rules.tiers[p.id] : p.tier) === tier)).filter(group=>group.length);
@@ -117,8 +121,9 @@ export class StreamRouter {
       const complete = Promise.all(providers.map(async (p,i)=>{
         const group = groups[i]!;
         const start=performance.now();
-        group.streams = await p.bridge.get(type,id,budget);
+        group.streams = await p.bridge.get(type,id,budget,quickStudio);
         this.providerMetrics.record(p.id+'.'+type,performance.now()-start,!group.streams.length);
+        if (group.streams.length && !selectStreams([group],rules).length) this.metrics.increment('stream.filtered_out');
         if (rules.quick && providers.length>1 && !timer && selectStreams([group],rules).length) {
           timer=setTimeout(()=>{this.metrics.increment('stream.early');finish();},200);
         }

@@ -173,6 +173,28 @@ function getAddonsForResource(
   return addons;
 }
 
+// Only query sources that explicitly declare TMDB. Keep the original
+// StreamContext for filtering and never infer episode numbers from a title.
+export function tmdbFallback(
+  ctx: Pick<AIOStreamsContext, 'supportedResources' | 'addons'>,
+  type: string,
+  id: string,
+  tmdbId: number | undefined | null
+) {
+  if (!tmdbId || !Number.isSafeInteger(tmdbId) || tmdbId < 1) return;
+  const movie = type === 'movie' && /^tt\d{7,10}$/.test(id);
+  const episode = type === 'series' && /^tt\d{7,10}:\d{1,4}:\d{1,5}$/.test(id);
+  if (!movie && !episode) return;
+  const mapped = id.replace(/^tt\d+/, 'tmdb:' + tmdbId);
+  const addons = ctx.addons.filter((addon) =>
+    addon.instanceId && ctx.supportedResources[addon.instanceId]?.some((r) =>
+      r.name === 'stream' && r.types.includes(type) &&
+      r.idPrefixes?.some((prefix) => /^tmdb:?$/.test(prefix))
+    )
+  );
+  if (addons.length) return { addons, id: mapped };
+}
+
 /**
  * Returns candidate addons for a meta request in two priority tiers:
  *  1. Addons with a matching idPrefix (tried first, errors are reported)
@@ -762,13 +784,36 @@ export async function getStreams(
   ctx.precomputer.resetPrecomputeTimings();
 
   const fetchStart = Date.now();
+  const fetched = await ctx.fetcher.fetch(supportedAddons, context);
+  if (
+    !preCaching && !fetched.streams.length && /^tt\d+/.test(id) &&
+    !context.isAnime && Date.now() - fetchStart < 8000 &&
+    Object.values(ctx.supportedResources).some((resources) => resources.some(
+      (r) => r.name === 'stream' && r.types.includes(type) &&
+        r.idPrefixes?.some((prefix) => /^tmdb:?$/.test(prefix))
+    ))
+  ) {
+    const alternative = tmdbFallback(ctx, type, id, (await context.getMetadata())?.tmdbId);
+    if (alternative) {
+      const sources = alternative.addons.map((addon) => ({
+        ...addon,
+        timeout: Math.min(addon.timeout, 2500),
+      }));
+      const retry = await ctx.fetcher.fetch(sources, context, alternative.id);
+      fetched.streams.push(...retry.streams);
+      fetched.errors.push(...retry.errors);
+      fetched.statistics.push(...retry.statistics);
+      fetched.mediaInfoMs += retry.mediaInfoMs;
+      for (const [key, result] of retry.dispositions) fetched.dispositions.set(key, result);
+    }
+  }
   const {
     streams,
     errors,
     statistics: addonStatistics,
     dispositions,
     mediaInfoMs: fetcherMediaInfoMs,
-  } = await ctx.fetcher.fetch(supportedAddons, context);
+  } = fetched;
   const fetchMs = Date.now() - fetchStart;
 
   if (

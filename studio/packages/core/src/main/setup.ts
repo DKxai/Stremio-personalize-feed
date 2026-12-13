@@ -233,9 +233,13 @@ export function validateAddon(ctx: AIOStreamsContext, addon: Addon): void {
 }
 
 export async function fetchManifests(ctx: AIOStreamsContext): Promise<void> {
+  const resource = ctx.options?.resource;
+  const eligible = ctx.addons.filter(
+    (addon) => !resource || !addon.resources?.length || addon.resources.includes(resource)
+  );
   ctx.manifests = Object.fromEntries(
     await Promise.all(
-      ctx.addons.map(async (addon) => {
+      eligible.map(async (addon) => {
         try {
           validateAddon(ctx, addon);
           return [
