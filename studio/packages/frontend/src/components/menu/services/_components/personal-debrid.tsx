@@ -298,6 +298,46 @@ export function PersonalDebrid() {
           />
         ))}
       </div>
+      {active.includes('realdebrid') && (
+        <div className="space-y-3 rounded-2xl border border-[--border] p-4">
+          <h4 className="font-semibold">Tốc độ Real-Debrid</h4>
+          <Switch
+            label="Tìm nguồn nhanh"
+            side="right"
+            value={!!userData.rdSkipOwnership}
+            onValueChange={(rdSkipOwnership) =>
+              setUserData((prev) => ({ ...prev, rdSkipOwnership }))
+            }
+          />
+          <p className="text-sm leading-relaxed text-gray-400">
+            Service Wrap kiểm tra nguồn có sẵn mà không đợi danh sách sở hữu RD.
+            Mục Library vẫn chạy riêng.
+          </p>
+          <Switch
+            label="Chuẩn bị nguồn đầu tiên"
+            side="right"
+            value={!!userData.rdQuickPlay}
+            onValueChange={(rdQuickPlay) =>
+              setUserData((prev) => ({ ...prev, rdQuickPlay }))
+            }
+          />
+          <p className="text-sm leading-relaxed text-gray-400">
+            Khi mở danh sách, Studio có thể thêm phim vào thư viện RD và tạo
+            liên kết trước khi bạn bấm phát. Chỉ áp dụng cho nguồn đầu tiên đã
+            có sẵn qua Service Wrap. Không tải video trước.
+          </p>
+          {userData.rdQuickPlay &&
+            (userData.proxy?.enabled ||
+              userData.autoRemoveDownloads ||
+              (userData.cacheAndPlay?.enabled &&
+                userData.cacheAndPlay.streamTypes?.includes('torrent'))) && (
+              <p className="text-sm text-amber-300">
+                Tạm bỏ qua chuẩn bị trước khi dùng proxy, tự xóa hoặc Cache
+                &amp; Play cho torrent.
+              </p>
+            )}
+        </div>
+      )}
       <div className="space-y-2 text-sm leading-relaxed text-gray-400">
         <p role="status" className="text-gray-200">
           {pending.length

@@ -9,6 +9,7 @@ export * from './tasks/index.js';
 export * from './main/types.js';
 export { subtitleLanguage } from './main/resources.js';
 export * from './main/index.js';
+export { createRdStarter } from './main/rd-ready.js';
 export * from './parser/index.js';
 export * from './formatters/index.js';
 export * from './transformers/index.js';

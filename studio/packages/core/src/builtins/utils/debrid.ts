@@ -115,9 +115,10 @@ export async function processTorrents(
   torrents: Torrent[],
   debridServices: BuiltinDebridServices,
   stremioId: string,
-  metadata?: Metadata,
+  metadata?: Metadata | Promise<Metadata | undefined>,
   clientIp?: string,
-  checkOwned: boolean = true
+  checkOwned: boolean = true,
+  skipRdOwnership = false
 ): Promise<{
   results: TorrentWithSelectedFile[];
   errors: { serviceId: BuiltinServiceId; error: Error }[];
@@ -157,7 +158,7 @@ export async function processTorrents(
         stremioId,
         metadata,
         clientIp,
-        checkOwned,
+        checkOwned && !(skipRdOwnership && service.id === 'realdebrid'),
         sharedParsedTitlesMap
       );
       return { serviceId: service.id, ...serviceResult, error: null };
@@ -230,7 +231,7 @@ async function processTorrentsForDebridService(
   torrents: Torrent[],
   service: BuiltinDebridServices[number],
   stremioId: string,
-  metadata?: Metadata,
+  pendingMetadata?: Metadata | Promise<Metadata | undefined>,
   clientIp?: string,
   checkOwned: boolean = true,
   sharedParsedTitlesMap?: Map<string, ParsedResult>
@@ -305,6 +306,7 @@ async function processTorrentsForDebridService(
     time: magnetCheckTime,
   });
 
+  const metadata = await pendingMetadata;
   // Parse titles and validate
   let parsedTitlesMap: Map<string, ParsedResult>;
   if (sharedParsedTitlesMap) {

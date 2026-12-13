@@ -98,6 +98,11 @@ export class StremThruService
   private static playbackLinkCache = Cache.getInstance<string, string | null>(
     'st:link'
   );
+  // Only pending checks are shared. A store outage never poisons a later retry.
+  private static readonly rdChecks = new Map<
+    string,
+    Promise<Map<string, DebridDownload>>
+  >();
   private static checkCache = Cache.getInstance<string, DebridDownload>(
     'st:check'
   );
@@ -140,6 +145,18 @@ export class StremThruService
   //  Shared check cache helpers
 
   private checkCacheKey(hash: string): string {
+    if (this.serviceName === 'realdebrid') {
+      return (
+        'rd:' +
+        getSimpleTextHash(
+          JSON.stringify([
+            this.config.stremthru.baseUrl,
+            this.config.stremthru.token,
+            hash.toLowerCase(),
+          ])
+        )
+      );
+    }
     return `${this.serviceName}:${getSimpleTextHash(hash)}`;
   }
 
@@ -297,106 +314,142 @@ export class StremThruService
     sid?: string,
     checkOwned: boolean = true
   ): Promise<DebridDownload[]> {
-    let libraryHashes = new Set<string>();
-    let failedHashes = new Set<string>();
-    if (checkOwned) {
-      try {
-        const libraryItems = await this.listMagnets();
-        for (const item of libraryItems) {
-          if (item.hash && ['failed', 'invalid'].includes(item.status)) {
-            failedHashes.add(item.hash.toLowerCase());
-          } else if (item.hash) {
-            libraryHashes.add(item.hash.toLowerCase());
-          }
-        }
-      } catch (error) {
-        logger.warn(
-          `Failed to list library magnets for checkOwned on ${this.serviceName}`,
-          { error: (error as Error).message }
-        );
-      }
+    // Library ownership affects flags, not what can be checked. Start both
+    // calls before waiting, and never annotate objects held by the shared cache.
+    const library = checkOwned
+      ? this.listMagnets().catch(() => {
+          logger.warn('Could not read library while checking availability');
+          return [];
+        })
+      : [];
+    const [allResults, items] = await Promise.all([
+      this.availability(magnets, sid),
+      library,
+    ]);
+    const libraryHashes = new Set<string>();
+    const failedHashes = new Set<string>();
+    for (const item of items) {
+      if (!item.hash) continue;
+      const target = ['failed', 'invalid'].includes(item.status)
+        ? failedHashes
+        : libraryHashes;
+      target.add(item.hash.toLowerCase());
     }
-
-    const cachedResults: DebridDownload[] = [];
-    let newResults: DebridDownload[] = [];
-    const magnetsToCheck: string[] = [];
-    const cached = await this.checkCacheGetMany(magnets);
-    magnets.forEach((magnet, i) => {
-      const hit = cached[i];
-      if (hit) {
-        cachedResults.push(hit);
-      } else {
-        magnetsToCheck.push(magnet);
-      }
+    return allResults.map((item) => {
+      const hash = item.hash?.toLowerCase();
+      if (hash && failedHashes.has(hash))
+        return { ...item, status: 'failed' as const };
+      if (hash && libraryHashes.has(hash)) return { ...item, library: true };
+      return { ...item };
     });
+  }
 
-    if (magnetsToCheck.length > 0) {
-      const BATCH_SIZE = 500;
-      const batches: string[][] = [];
-      for (let i = 0; i < magnetsToCheck.length; i += BATCH_SIZE) {
-        batches.push(magnetsToCheck.slice(i, i + BATCH_SIZE));
-      }
-
-      try {
-        const batchResults = await Promise.all(
-          batches.map(async (batch) => {
-            const result = await this.stremthru.store.checkMagnet({
-              magnet: batch,
+  private async availability(
+    magnets: string[],
+    sid?: string
+  ): Promise<DebridDownload[]> {
+    // Reserve hashes before the first asynchronous cache read. Otherwise an
+    // overlapping check may finish and be evicted while the second reads.
+    const pending = StremThruService.rdChecks;
+    const scope =
+      this.serviceName === 'realdebrid'
+        ? getSimpleTextHash(
+            JSON.stringify([
+              this.config.stremthru.baseUrl,
+              this.config.stremthru.token,
+              this.config.clientIp,
               sid,
-            });
-
-            assert.ok(
-              result?.data,
-              `StremThru checkMagnets returned no data: ${JSON.stringify(result)}`
-            );
-
-            return result.data.items;
-          })
-        );
-
-        const allItems = batchResults.flat();
-        queueStremThruMediaInfo(allItems);
-
-        newResults = allItems.map((item) => ({
-          id: -1,
-          hash: item.hash,
-          status: item.status,
-          size: Math.round(
-            item.files.reduce((acc, file) => acc + file.size, 0)
-          ),
-          files: selectableFiles(item.files).map((file) => {
-            return {
-              name: file.name,
-              size: file.size,
-              index: file.index,
-              mediaInfo: (file as any).media_info,
-              mediaInfoSource: 'stremthru' as const,
-              videoHash: (file as any).video_hash,
-            };
-          }),
-        }));
-
-        newResults.forEach((item) => {
-          this.checkCacheSet(item);
-        });
-      } catch (error) {
-        if (error instanceof StremThruError) {
-          throw convertStremThruError(error);
-        }
-        throw error;
+            ])
+          )
+        : '';
+    const calls = new Map<Promise<Map<string, DebridDownload>>, string[]>();
+    const fresh: string[] = [];
+    for (const hash of new Set(magnets)) {
+      const call = scope && pending.get(scope + ':' + hash);
+      if (!call) fresh.push(hash);
+      else {
+        const group = calls.get(call);
+        if (group) group.push(hash);
+        else calls.set(call, [hash]);
       }
     }
-    const allResults = [...cachedResults, ...newResults];
-
-    for (const item of allResults) {
-      if (item.hash && failedHashes.has(item.hash.toLowerCase())) {
-        item.status = 'failed';
-      } else if (item.hash && libraryHashes.has(item.hash.toLowerCase())) {
-        item.library = true;
+    for (let i = 0; i < fresh.length; i += 500) {
+      const batch = fresh.slice(i, i + 500);
+      const call = this.readBatch(batch, sid);
+      calls.set(call, batch);
+      if (scope && pending.size + batch.length <= 20000) {
+        for (const h of batch) pending.set(scope + ':' + h, call);
+        const release = () => {
+          for (const h of batch) pending.delete(scope + ':' + h);
+        };
+        void call.then(release, release);
       }
     }
+    // Never return unrelated hashes from an overlapping provider's batch.
+    const groups = await Promise.all(
+      [...calls].map(async ([call, hashes]) => {
+        const results = await call;
+        return hashes.flatMap((h) => results.get(h.toLowerCase()) ?? []);
+      })
+    );
+    return groups.flat();
+  }
 
-    return allResults;
+  private async readBatch(batch: string[], sid?: string) {
+    const cached = await this.checkCacheGetMany(batch);
+    const missing = batch.filter((_, i) => !cached[i]);
+    const results = missing.length
+      ? await this.checkBatch(missing, sid)
+      : new Map<string, DebridDownload>();
+    for (const item of cached) {
+      if (item?.hash) results.set(item.hash.toLowerCase(), item);
+    }
+    return results;
+  }
+
+  private async checkBatch(batch: string[], sid?: string) {
+    try {
+      const result = await this.stremthru.store.checkMagnet({
+        magnet: batch,
+        sid,
+      });
+
+      assert.ok(
+        result?.data,
+        `StremThru checkMagnets returned no data: ${JSON.stringify(result)}`
+      );
+
+      const allItems = result.data.items;
+      queueStremThruMediaInfo(allItems);
+      const newResults: DebridDownload[] = allItems.map((item) => ({
+        id: -1,
+        hash: item.hash,
+        status: item.status,
+        size: Math.round(item.files.reduce((acc, file) => acc + file.size, 0)),
+        files: selectableFiles(item.files).map((file) => {
+          return {
+            name: file.name,
+            size: file.size,
+            index: file.index,
+            mediaInfo: (file as any).media_info,
+            mediaInfoSource: 'stremthru' as const,
+            videoHash: (file as any).video_hash,
+          };
+        }),
+      }));
+
+      const byHash = new Map<string, DebridDownload>();
+      for (const item of newResults) {
+        if (!item.hash) continue;
+        byHash.set(item.hash.toLowerCase(), item);
+        void this.checkCacheSet(item);
+      }
+      return byHash;
+    } catch (error) {
+      throw error instanceof StremThruError
+        ? convertStremThruError(error)
+        : error;
+    }
   }
 
   public async addMagnet(magnet: string): Promise<DebridDownload> {
@@ -524,7 +577,7 @@ export class StremThruService
     await DistributedLock.getInstance().withLock(
       lockKey,
       async () => {
-        await StremThruService.libraryCache.delete(cacheKey);
+        // Keep serving the previous snapshot while the refresh is pending.
         return this.fetchAndCacheMagnets(cacheKey, limit);
       },
       { type: 'memory', timeout: 1000 }
@@ -1018,7 +1071,13 @@ export class StremThruService
     }
 
     if (magnetDownload.status !== 'downloaded') {
-      StremThruService.playbackLinkCache.set(cacheKey, null, 60);
+      // An RD item can still be processing when the store first returns.
+      // In particular a warmup must not block the real click for a minute.
+      if (
+        this.serviceName !== 'realdebrid' ||
+        ['failed', 'invalid'].includes(magnetDownload.status)
+      )
+        await StremThruService.playbackLinkCache.set(cacheKey, null, 60);
       if (!cacheAndPlay) {
         return undefined;
       }
@@ -1037,10 +1096,11 @@ export class StremThruService
           });
         }
         await new Promise((resolve) => setTimeout(resolve, pollingInterval));
-        const list = await this.listMagnets();
-        const magnetDownloadInList = list.find(
-          (magnet) => magnet.hash === hash
-        );
+        // A cached library listing is stale during a download and lacks file links.
+        const magnetDownloadInList =
+          this.serviceName === 'realdebrid' && magnetDownload.id
+            ? await this.getMagnet(String(magnetDownload.id))
+            : (await this.listMagnets()).find((magnet) => magnet.hash === hash);
         if (!magnetDownloadInList) {
           logger.warn(`Failed to find ${hash} in list`);
         } else {

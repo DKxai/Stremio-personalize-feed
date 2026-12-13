@@ -1548,7 +1548,7 @@ const MISC_FIELDS: (keyof UserData)[] = [
   'failover', 'serviceWrap', 'cacheAndPlay', 'preloadStreams',
   'precacheNextEpisode', 'precacheSelector', 'precacheSingleStream',
   'hideErrors', 'hideErrorsForResources', 'addonCategoryColors', 'catalogModifications', 'newCatalogsDisabled', 'upstreamCatalogOrder', 'mergedCatalogs',
-  'accessKey', 'externalDownloads', 'autoRemoveDownloads', 'checkOwned', 'showChanges',
+  'accessKey', 'externalDownloads', 'autoRemoveDownloads', 'checkOwned', 'rdSkipOwnership', 'showChanges',
 ];
 
 // prettier-ignore

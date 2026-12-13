@@ -171,18 +171,21 @@ export async function resolveServiceWrappedStreams(
     return { streams: otherStreams, errors, hasNewStreams: false };
   }
 
-  // Build metadata from StreamContext
-  const metadata = await buildMetadata(context);
-
-  // Process torrents through debrid services
-  const processedTorrents = await processTorrents(
-    uniqueTorrents,
-    torrentServices,
-    context.id,
-    metadata,
-    userData.ip,
-    userData.checkOwned
-  );
+  // Service availability only needs hashes. File matching still waits for
+  // season, episode and alternate titles before publishing a result.
+  const metadataTask = buildMetadata(context);
+  const [metadata, processedTorrents] = await Promise.all([
+    metadataTask,
+    processTorrents(
+      uniqueTorrents,
+      torrentServices,
+      context.id,
+      metadataTask,
+      userData.ip,
+      userData.checkOwned,
+      userData.rdSkipOwnership
+    ),
+  ]);
 
   // Collect debrid processing errors
   for (const error of processedTorrents.errors) {

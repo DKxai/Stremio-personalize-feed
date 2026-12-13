@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import {
   AIOStreams,
+  createRdStarter,
   StremioTransformer,
   batchIds,
   type AIOStreamResponse,
@@ -108,6 +109,7 @@ export async function collect(
   preview?: (rows: LiveRow[], result: AIOStreamResponse) => void
 ) {
   const base = new AIOStreams(user);
+  const prepareRD = createRdStarter(user, type, id);
   const autoplay = base.shouldStopAutoPlay(type, id).catch(() => true);
   const transformer = new StremioTransformer(user);
   const providers = await base.streamProviders(type, id);
@@ -139,9 +141,10 @@ export async function collect(
     sent.push(...streams);
     streams.forEach((s) => keys.add(identity(s)));
     publish(batch, result);
+    if (batch === 'now' && result.streams.length) prepareRD?.(streams[0]);
   }
 
-  // Run TorBox checks, filters, sort and failover independently. Only publication
+  // Run provider checks, filters, sort and failover independently. Only publication
   // is serialized so concurrent completions cannot claim the same slot twice.
   let queue = Promise.resolve();
   await Promise.all(
@@ -195,6 +198,7 @@ export async function collect(
                   })),
                   result
                 );
+                if (!published) prepareRD?.(best[0]);
                 published = true;
               }
               return;
