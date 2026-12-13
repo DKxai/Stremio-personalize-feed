@@ -242,6 +242,15 @@ export function PersonalDebrid() {
     };
   });
   const active = activeDebrid(userData);
+  const backup = userData.failover;
+  const fastBackup =
+    backup?.enabled &&
+    backup.parallel === 2 &&
+    backup.staggerMs === 1500 &&
+    backup.preferredGraceMs === 250 &&
+    backup.contentTypes?.includes('debrid') &&
+    !backup.onlySameReleaseFailover &&
+    (backup.maxAttempts ?? 1) > 0;
   const pending = active.filter(
     (id) =>
       !flags.find((f) => f.id === id)?.locked &&
@@ -326,6 +335,42 @@ export function PersonalDebrid() {
             liên kết trước khi bạn bấm phát. Chỉ áp dụng cho nguồn đầu tiên đã
             có sẵn qua Service Wrap. Không tải video trước.
           </p>
+          {(status.settings.limits.maxParallelAttempts ?? 2) >= 2 && (
+            <div className="space-y-2 border-t border-[--border] pt-3">
+              <Switch
+                label="Dự phòng sau 1,5 giây"
+                side="right"
+                value={!!fastBackup}
+                onValueChange={(on) =>
+                  setUserData((prev) => ({
+                    ...prev,
+                    failover: on
+                      ? {
+                          ...prev.failover,
+                          enabled: true,
+                          contentTypes: ['debrid'],
+                          maxAttempts: 1,
+                          parallel: 2,
+                          staggerMs: 1500,
+                          duplicateStaggerMs: 1500,
+                          preferredGraceMs: 250,
+                          maxWaitMs: 12000,
+                          allowCrossType: false,
+                          includeExternalFailover: false,
+                          onlySameReleaseFailover: false,
+                        }
+                      : { ...prev.failover, parallel: 1 },
+                  }))
+                }
+              />
+              <p className="text-sm leading-relaxed text-gray-400">
+                Áp dụng cho các dịch vụ debrid trong hồ sơ. Nếu link chậm,
+                Studio thử thêm một nguồn, ưu tiên nguồn đã chọn thêm 0,25 giây
+                khi nguồn dự phòng sẵn sàng. Có thể phát bản khác và tạo thêm
+                yêu cầu trên tài khoản. Tắt để thử lần lượt.
+              </p>
+            </div>
+          )}
           {userData.rdQuickPlay &&
             (userData.proxy?.enabled ||
               userData.autoRemoveDownloads ||

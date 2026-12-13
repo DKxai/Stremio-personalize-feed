@@ -317,11 +317,11 @@ export async function validateConfig(
       );
     }
   }
-  // a parallel window can never exceed the total attempt budget
+  // maxAttempts counts backups in getPlayChain. The clicked source also occupies a slot.
   if (config.failover?.parallel && config.failover.maxAttempts) {
     config.failover.parallel = Math.min(
       config.failover.parallel,
-      config.failover.maxAttempts
+      config.failover.maxAttempts + 1
     );
   }
 

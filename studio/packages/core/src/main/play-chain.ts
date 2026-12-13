@@ -207,7 +207,9 @@ export async function buildPlayChain(
 
   const listKey = buildFallbackKey(
     uuid,
-    eligible.map(streamIdentity).join('|')
+    JSON.stringify(
+      eligible.map((s) => [streamIdentity(s), s.service?.id, s.url])
+    )
   );
   const record: PlayChainRecord = {
     items,

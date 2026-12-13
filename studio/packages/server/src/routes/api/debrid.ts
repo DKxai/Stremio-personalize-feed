@@ -11,6 +11,8 @@ import {
   getPlayChain,
   parsePlaybackUrl,
   resolvePlaybackTarget,
+  decodeStoreAuth,
+  config as appConfig,
   resolveExternalTarget,
   runPlayChain,
   getSimpleTextHash,
@@ -35,6 +37,9 @@ import { requireAdmin } from '../../middlewares/auth.js';
 import { checkDebridAccount } from './debrid-account.js';
 import { loginRateLimiter } from '../../middlewares/ratelimit.js';
 import { createResponse } from '../../utils/responses.js';
+import { RangePins, ReplayLinks, replayKey } from './rd-replay.js';
+const replays = new ReplayLinks();
+const pins = new RangePins();
 const router: Router = Router();
 const logger = createLogger('server');
 
@@ -77,9 +82,9 @@ router.post(
 
 router.use(corsMiddleware);
 
-// block HEAD requests
+// HEAD is read-only. A known redirect may be reused, but a probe must never add a download.
 router.use((req: Request, res: Response, next: NextFunction) => {
-  if (req.method === 'HEAD') {
+  if (req.method === 'HEAD' && !req.path.startsWith('/playback/')) {
     res.status(405).send('Method not allowed');
   } else {
     next();
@@ -110,6 +115,36 @@ router.get(
         filename,
       } = req.params;
 
+      const started = performance.now();
+      const target = { encryptedStoreAuth, fileInfoRaw, metadataId, filename };
+      const direct =
+        !req.query[constants.INTERNAL_PROXY_MARKER] &&
+        req.query[constants.PLAY_PATH_MARKER] !== 'jellyfin';
+      const key = direct
+        ? replayKey(target, fallbackKey, req.userIp)
+        : undefined;
+      const range = !!req.headers.range;
+      const timing = (
+        stage: 'reuse' | 'resolve' | 'backup' | 'unavailable'
+      ) => {
+        const ms = Math.round(performance.now() - started);
+        res.setHeader(
+          'Server-Timing',
+          'studio;dur=' + ms + ';desc="' + stage + '"'
+        );
+        res.setHeader('Cache-Control', 'private, no-store');
+        logger.info({ ms, stage, range }, 'Studio playback');
+      };
+      const reuse = replays.read(key);
+      if (reuse) {
+        timing('reuse');
+        res.redirect(307, reuse);
+        return;
+      }
+      if (req.method === 'HEAD') {
+        res.status(405).end();
+        return;
+      }
       // Validate the clicked item decodes (preserves the 400 contract) and tells
       // us which kind it is for cross-type filtering.
       const fileInfo = await decodeFileInfo(fileInfoRaw);
@@ -183,23 +218,24 @@ router.get(
       // Served URL -> what it resolved from, for the media info probe.
       const resolvedFrom = new Map<
         string,
-        { target: PlaybackTarget; url: string }
+        { target: PlaybackTarget; url: string; index: number }
       >();
       const resolveOwned = async (
         target: PlaybackTarget,
         proxied: boolean | undefined,
-        signal?: AbortSignal
+        signal?: AbortSignal,
+        index = 0
       ): Promise<string | undefined> => {
         const url = await resolvePlaybackTarget(target, { clientIp }, signal);
         const served = await maybeProxy(url, proxied);
-        if (url && served) resolvedFrom.set(served, { target, url });
+        if (url && served) resolvedFrom.set(served, { target, url, index });
         return served;
       };
 
       // Resolve a chain item (or variant), branching on owned vs external, then
       // proxying the result when configured.
       const resolveTarget =
-        (item: PlayChainItem) =>
+        (item: PlayChainItem, index: number) =>
         async (signal?: AbortSignal): Promise<string | undefined> => {
           if (item.kind === 'external') {
             return resolveExternalTarget(item.url, { clientIp }, signal).then(
@@ -208,7 +244,7 @@ router.get(
           }
           const target = parsePlaybackUrl(item.url);
           return target
-            ? resolveOwned(target, item.proxied, signal)
+            ? resolveOwned(target, item.proxied, signal, index)
             : Promise.reject(new Error('unparseable fallback url'));
         };
 
@@ -225,13 +261,11 @@ router.get(
               signal
             ),
         },
-        ...fallbacks.map(
-          (f): FailoverAttempt => ({
-            label: describeChainItem(f),
-            rank: f.rank,
-            resolve: resolveTarget(f),
-          })
-        ),
+        ...fallbacks.map((f, i): FailoverAttempt => ({
+          label: describeChainItem(f),
+          rank: f.rank,
+          resolve: resolveTarget(f, i + 1),
+        })),
       ];
 
       const runCfg = {
@@ -266,14 +300,29 @@ router.get(
         );
       }
 
-      const run = () => runPlayChain(attempts, runCfg);
+      const pinned = hasFailover
+        ? pins.read(key, req.headers.range)
+        : undefined;
+      const selected = pinned !== undefined ? attempts[pinned] : undefined;
+      const run = async () => {
+        if (!selected) return runPlayChain(attempts, runCfg);
+        const hit = await runPlayChain([selected], { ...runCfg, parallel: 1 });
+        return { ...hit, failedOver: pinned !== 0 };
+      };
 
       // Share one running chain across concurrent requests for the same click.
       const result = hasFailover
         ? (
             await DistributedLock.getInstance().withLock(
               `failover:${getSimpleTextHash(
-                encryptedStoreAuth + metadataId + filename + fallbackKey
+                JSON.stringify([
+                  encryptedStoreAuth,
+                  fileInfoRaw,
+                  metadataId,
+                  filename,
+                  fallbackKey,
+                  pinned,
+                ])
               )}:${clientIp ?? '-'}`,
               run,
               {
@@ -284,6 +333,7 @@ router.get(
           ).result
         : await run();
 
+      if (!result.url || result.error) timing('unavailable');
       if (result.error) {
         const err = result.error;
         if (err instanceof DebridError) {
@@ -325,10 +375,47 @@ router.get(
         'Debrid resolve succeeded, redirecting'
       );
 
-      res.setHeader('Cache-Control', 'no-store');
+      const played = resolvedFrom.get(result.url);
+      if (
+        key &&
+        played &&
+        !chain?.proxyConfig?.enabled &&
+        clickedType === 'debrid' &&
+        fileInfo.type === 'torrent' &&
+        !fileInfo.private &&
+        !fileInfo.autoRemoveDownloads &&
+        !fileInfo.cacheAndPlay &&
+        decodeStoreAuth(target)?.id === 'realdebrid' &&
+        decodeStoreAuth(played.target)?.id === 'realdebrid'
+      ) {
+        const winner = result.failedOver
+          ? await decodeFileInfo(played.target.fileInfoRaw)
+          : fileInfo;
+        if (
+          winner?.type === 'torrent' &&
+          !winner.private &&
+          !winner.autoRemoveDownloads &&
+          !winner.cacheAndPlay
+        ) {
+          if (hasFailover)
+            pins.remember(
+              key,
+              played.index,
+              appConfig.builtins.debrid.playbackLinkValidity
+            );
+          replays.remember(
+            key,
+            result.url,
+            Math.min(
+              appConfig.builtins.debrid.playbackLinkCacheTtl,
+              appConfig.builtins.debrid.playbackLinkValidity
+            )
+          );
+        }
+      }
+      timing(result.failedOver ? 'backup' : 'resolve');
       res.redirect(307, result.url);
 
-      const played = resolvedFrom.get(result.url);
       if (played) {
         void onPlay({
           path: playPath,

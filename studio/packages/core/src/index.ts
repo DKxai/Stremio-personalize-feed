@@ -107,6 +107,7 @@ export type {
 } from './main/play-chain.js';
 export {
   runPlayChain,
+  decodeStoreAuth,
   resolvePlaybackTarget,
   resolveExternalTarget,
   parsePlaybackUrl,

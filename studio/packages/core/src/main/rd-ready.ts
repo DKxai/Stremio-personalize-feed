@@ -36,7 +36,7 @@ export function createRdStarter(
     return;
   const ip = user.ip;
   const owner = getSimpleTextHash(JSON.stringify([key, ip]));
-  const slot = getSimpleTextHash(JSON.stringify([owner, type, id]));
+
   let attempted = false;
   return (stream?: ParsedStream) => {
     if (
@@ -51,6 +51,10 @@ export function createRdStarter(
       !stream.url.startsWith(appConfig.bootstrap.baseUrl + PLAYBACK_PATH_PREFIX)
     )
       return;
+    const hash = stream.torrent.infoHash.toLowerCase();
+    const slot = getSimpleTextHash(
+      JSON.stringify([owner, type, id, hash, stream.torrent.fileIdx])
+    );
     const now = Date.now();
     if (
       running.has(owner) ||
@@ -59,7 +63,6 @@ export function createRdStarter(
     )
       return;
     const url = stream.url;
-    const hash = stream.torrent.infoHash.toLowerCase();
     attempted = true;
     running.add(owner);
     // Do not block publication or request the CDN bytes. The normal resolver
@@ -89,8 +92,9 @@ export function createRdStarter(
           Date.now() +
             Math.max(60, appConfig.resources.preload.minInterval) * 1000
         );
-        await resolve(target, { clientIp: ip });
+        if (!(await resolve(target, { clientIp: ip }))) cooldowns.delete(slot);
       } catch {
+        cooldowns.delete(slot);
         // A failed warmup must never prevent a normal click.
       } finally {
         running.delete(owner);

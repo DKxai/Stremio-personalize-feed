@@ -4,6 +4,7 @@ import {
   AIOStreamResponse,
   config as appConfig,
   createLogger,
+  createRdStarter,
   StremioTransformer,
 } from '@aiostreams/core';
 import { trackResource } from '../../middlewares/analytics.js';
@@ -162,15 +163,14 @@ router.get(
         throw new Error('Stream context not available');
       }
 
-      res
-        .status(200)
-        .json(
-          await transformer.transformStreams(
-            response,
-            streamContext.toFormatterContext(response.data.streams),
-            { provideStreamData, disableAutoplay }
-          )
-        );
+      const result = await transformer.transformStreams(
+        response,
+        streamContext.toFormatterContext(response.data.streams),
+        { provideStreamData, disableAutoplay }
+      );
+      res.status(200).json(result);
+      if (!provideStreamData && result.streams.length)
+        createRdStarter(user, type, id)?.(response.data.streams[0]);
     } catch (error) {
       let errorMessage =
         error instanceof Error ? error.message : 'Unknown error';
