@@ -17,7 +17,7 @@ Studio là bản tự vận hành dựa trên mã nguồn AIOStreams 2.39.0. M�
 
 ## Chạy trên Botkeep
 
-Xem [hướng dẫn triển khai Botkeep](../README.md). Đối với Docker hoặc bản native, dùng [checkout mã nguồn đầy đủ](https://github.com/DKxai/Stremio-personalize-feed/blob/71a0fbcd0618e3a6ad1d955adfba22cdda4fc6b6/docs/STUDIO.md).
+Xem [hướng dẫn triển khai Botkeep](../README.md). Đối với Docker hoặc bản native, dùng [checkout mã nguồn đầy đủ](https://github.com/DKxai/Stremio-personalize-feed/blob/5a3ade528d8daa3110b1751257a1059e9ea9f188/docs/STUDIO.md).
 
 ## Chọn Real-Debrid hoặc TorBox
 
@@ -31,12 +31,20 @@ Giữ kín khóa và URL cài đặt. Khi tìm hoặc phát nguồn, Studio có 
 
 ## Tốc độ Real-Debrid
 
-Bản `studio-rd-v8` kiểm tra các nguồn trong lúc lấy thông tin phim. Khi nhiều addon cùng trả về một mã torrent, Studio dùng chung yêu cầu kiểm tra đang chạy cho cùng tài khoản RD, máy chủ StremThru, địa chỉ IP và tập phim. Kết quả vẫn qua bộ lọc tập và chất lượng.
+Bản `studio-rd-v9` kiểm tra các nguồn trong lúc lấy thông tin phim. Khi nhiều addon cùng trả về một mã torrent, Studio dùng chung yêu cầu kiểm tra đang chạy cho cùng tài khoản RD, máy chủ StremThru, địa chỉ IP và tập phim. Kết quả vẫn qua bộ lọc tập và chất lượng.
 
-Trong **Services → Accounts → Tốc độ Real-Debrid**, bạn có thể chọn hai tùy chọn độc lập rồi bấm **Lưu thay đổi**.
+Trong **Services → Accounts → Tốc độ Real-Debrid**, bạn có thể chỉnh các tùy chọn rồi bấm **Lưu thay đổi**.
 
 - **Tìm nguồn nhanh** bỏ bước tra thư viện RD để đánh dấu sở hữu trong Service Wrap. Các nguồn trùng thư viện có thể thiếu nhãn sở hữu. Library vẫn tìm riêng và các dịch vụ khác giữ cài đặt cũ.
 - **Chuẩn bị nguồn đầu tiên** mặc định tắt. Bật tùy chọn này cho phép Studio tạo một liên kết ngay khi danh sách đầu tiên xuất hiện. Việc này có thể thêm phim vào tài khoản RD dù bạn chưa bấm phát. Studio chỉ thử nguồn đứng đầu đã được báo có sẵn qua Service Wrap, không tải nội dung video. Nếu đang dùng proxy, tự xóa, Cache & Play cho torrent hoặc đổi IP, bạn có thể không hưởng lợi. Không dùng tùy chọn này nếu người khác có quyền mở hồ sơ và bạn không muốn họ tạo yêu cầu RD.
+
+- **Dự phòng sau 1,5 giây** thay cấu hình Failover bằng hai lần thử cho nguồn debrid, kể cả TorBox nếu cùng bật. Khi nguồn được chọn chưa có link sau 1,5 giây và có nguồn khác phù hợp, Studio chạy thêm một lần thử. Nếu nguồn dự phòng sẵn sàng trước, nguồn ban đầu có tối đa 250 ms để hoàn tất. Hai nguồn có thể khác bản phát hoặc âm thanh. Cả hai có thể tạo mục trong tài khoản. Studio có thể dọn mục vừa tạo của lần thử bị hủy. Tắt để thử lần lượt. Kiểm tra cài đặt Failover nâng cao nếu muốn khôi phục giới hạn cũ.
+
+### Mở lại và tua
+
+V9 nhớ đích chuyển hướng RD đã thành công tối đa 5 phút cho cùng đường dẫn và IP, kể cả khi đã chuyển sang nguồn dự phòng. Chỉ dùng RAM, tối đa 128 mục. Với chuỗi dự phòng, Studio còn nhớ số thứ tự nguồn đã chọn tối đa 4 giờ để lấy lại đúng tệp khi tua đến giữa phim. Bỏ qua proxy, torrent riêng, Cache & Play, tự xóa và yêu cầu thiếu IP. Khi trình phát gửi lại GET kèm Range, Studio dùng mã 307 cho cùng tệp. HEAD chỉ dùng kết quả có sẵn. Studio không tải các đoạn video thay cho máy khách.
+
+Trong log Botkeep tìm `Studio playback`. Trường `ms` tính tới lúc trả chuyển hướng, `stage` gồm `resolve` (nguồn chọn), `backup` (dự phòng), `reuse` (dùng lại) và `unavailable` (không có link). `range` cho biết máy khách yêu cầu một đoạn, kể cả khi mở lần đầu. Khi trình phát truy cập thẳng CDN, tua có thể không tạo log Studio. Nếu chuyển hướng nhanh nhưng hình lên chậm, so sánh cùng tệp trong trình phát khác và thử bản 4K WEB-DL bitrate thấp hơn. Không gửi URL phát hoặc khóa tài khoản.
 
 Để thử cấu hình phim, có thể chọn **Torrentio**, **Comet**, **MediaFusion** trong Service Wrap. Bật giới hạn nguồn đã có sẵn và giữ 2160p đứng trước 1080p. Chỉ bật catalog ở nơi cần thiết. Dùng tính năng này với nội dung bạn có quyền truy cập. Nguồn qua Service Wrap phụ thuộc máy chủ StremThru đã cấu hình. Tắt riêng addon Torz không tắt dịch vụ StremThru.
 
@@ -46,7 +54,7 @@ Trong **Services → Accounts → Tốc độ Real-Debrid**, bạn có thể ch�
 
 1. Đăng nhập quản trị tại `/stremio/configure`. Chọn sở thích và khu vực trong **Dành cho bạn**. Lưu cấu hình TorBox, add-on và thứ tự chất lượng trong Studio.
 2. Mở **Stremio** hoặc **Catalogs** trong Studio. Khi có một cấu hình duy nhất, Studio tự gắn catalog khi quản trị viên tạo, mở hoặc lưu hồ sơ. Nếu hồ sơ đã được lưu vào tài khoản quản trị, Studio có thể khôi phục ngay lúc khởi động. Khi có nhiều hồ sơ, chọn **Dùng hồ sơ này cho catalog cá nhân** trên hồ sơ riêng. Mỗi lần chỉ một hồ sơ có quyền đọc thư viện. Lựa chọn tắt được giữ sau khi khởi động lại.
-3. Kiểm tra dòng **Đã xác minh … catalog trong manifest Studio**, chọn **Đồng bộ bản gộp** trên đúng tài khoản rồi đóng và mở lại Stremio. Nếu đang dùng bộ tách, vào **Linked accounts → Gộp lại nguồn** trước. Nếu cài thủ công, dùng **Cài bản gộp V8**. Không cần cài thêm Personal Feed. Giữ kín URL cài đặt. Kiểm tra trường `build` tại `/health` có giá trị `studio-rd-v8`.
+3. Kiểm tra dòng **Đã xác minh … catalog trong manifest Studio**, chọn **Đồng bộ bản gộp** trên đúng tài khoản rồi đóng và mở lại Stremio. Nếu đang dùng bộ tách, vào **Linked accounts → Gộp lại nguồn** trước. Nếu cài thủ công, dùng **Cài bản gộp V9**. Không cần cài thêm Personal Feed. Giữ kín URL cài đặt. Kiểm tra trường `build` tại `/health` có giá trị `studio-rd-v9`.
 4. Dùng **Tự đồng bộ Studio khi lưu** nếu muốn cập nhật manifest trên tài khoản cho phép tự đồng bộ. Mỗi lần chuyển hồ sơ cá nhân, thêm hoặc đổi tên nguồn thể thao, hãy đồng bộ lại để danh sách bộ lọc của Stremio phản ánh thay đổi. Nội dung catalog và các luồng thay đổi ở lần tải tiếp theo.
 5. **Phim chiếu rạp** dùng TMDB và khu vực đã chọn để tìm phim phát hành tại rạp trong 6 tuần qua, kể cả tái chiếu. Đây là thông tin phát hành.
 
@@ -63,8 +71,8 @@ Trong **Catalogs → Posters**, chọn **RPDB**, nhập khóa rồi lưu. Catalo
 ## Xem nguồn sớm
 
 - Mở đúng hồ sơ đã lưu, vào **Dành cho bạn → Nguồn ngay**. Với phim bộ, chọn tập. Màn hình hiển thị thời gian đến nguồn đầu tiên và xếp lại danh sách sau mỗi nhà cung cấp theo bộ lọc, thứ tự chất lượng đã lưu. Muốn ưu tiên 4K, đặt độ phân giải giảm dần trong Sort. Hiển thị tối đa 80 dòng, chờ tối đa 30 giây. Nguồn HTTPS có thể mở trực tiếp khi không cần tiêu đề đặc biệt. Dùng Stremio cho các nguồn khác.
-- **Bản gộp V8** trả danh sách phát được đầu tiên. Nếu còn nguồn đang tìm, chọn **Nguồn ngay · Xem thêm** để mở Studio với mã phim hoặc tập. Đăng nhập và mở đúng hồ sơ trong trình duyệt. Đường dẫn này không chứa mật khẩu, khóa hay URL cài đặt. Studio xếp lại danh sách khi nguồn khác về và giữ kết quả tối đa 90 giây cho cùng cấu hình, IP và phim. Yêu cầu mới sẽ nhận danh sách mới nhất. Stremio có thể lưu kết quả trên thiết bị nên việc mở lại màn hình chưa chắc gửi yêu cầu mới.
-- Một yêu cầu addon chỉ trả một danh sách cho Stremio. Để nhận nhiều đợt trong ứng dụng, chọn **Bật tải từng nguồn · V8** trên tài khoản liên kết một cấu hình, mở lại Stremio và chọn **All**. Bộ tách gồm sáu mục nguồn cùng tối đa bốn mục phụ đề. Chỉ mục đầu có catalog. Ứng dụng quyết định lúc hiển thị và thứ tự giữa các đợt. Nếu nhiều dịch vụ cùng nằm sau một URL trung gian, Studio chỉ nhận được danh sách khi URL đó phản hồi.
+- **Bản gộp V9** trả danh sách phát được đầu tiên. Nếu còn nguồn đang tìm, chọn **Nguồn ngay · Xem thêm** để mở Studio với mã phim hoặc tập. Đăng nhập và mở đúng hồ sơ trong trình duyệt. Đường dẫn này không chứa mật khẩu, khóa hay URL cài đặt. Studio xếp lại danh sách khi nguồn khác về và giữ kết quả tối đa 90 giây cho cùng cấu hình, IP và phim. Yêu cầu mới sẽ nhận danh sách mới nhất. Stremio có thể lưu kết quả trên thiết bị nên việc mở lại màn hình chưa chắc gửi yêu cầu mới.
+- Một yêu cầu addon chỉ trả một danh sách cho Stremio. Để nhận nhiều đợt trong ứng dụng, chọn **Bật tải từng nguồn · V9** trên tài khoản liên kết một cấu hình, mở lại Stremio và chọn **All**. Bộ tách gồm sáu mục nguồn cùng tối đa bốn mục phụ đề. Chỉ mục đầu có catalog. Ứng dụng quyết định lúc hiển thị và thứ tự giữa các đợt. Nếu nhiều dịch vụ cùng nằm sau một URL trung gian, Studio chỉ nhận được danh sách khi URL đó phản hồi.
 - Với addon song song, bản gộp nhanh hiển thị trước ngưỡng dừng Dynamic Fetch, tiếp tục tìm, bỏ tải trước video và vẫn lọc, sắp xếp theo hồ sơ. Với nhóm điều kiện, bản gộp dùng bộ lập lịch cũ và có thể phải chờ. Nguồn ngay và bộ tách chạy song song, bỏ qua thứ tự nhóm. Đặt `STUDIO_MERGED_MODE=complete` để dùng bộ lập lịch cũ và chờ toàn bộ trong bản gộp.
 
 ## Phụ đề
@@ -105,7 +113,7 @@ Mở **Live & Replay → Nguồn thể thao**. Thêm kênh trực tiếp hoặc 
 
 Chọn Live, Replay hoặc cả hai. Giá trị `auto` đọc loại và ID từ manifest. Nếu nhà cung cấp đặt tên riêng, nhập đúng type và ID catalog của họ. Với add-on chỉ có một chức năng, chọn **Chỉ Replay** hoặc **Chỉ Live** để nhận các danh mục đặt tên theo giải đấu.
 
-V8 kiểm tra phản hồi nguồn trước khi đưa trận Live lên Home. Nếu ID trận không có nguồn hợp lệ, Studio thử các video con và loại mục chỉ dẫn cài đặt. Số nguồn là số liên kết nhận được. Máy chủ không phát thử video nên hạn chế khu vực, liên kết hết hạn hoặc lỗi máy chủ phát vẫn có thể xảy ra. Kênh riêng do bạn tự khai báo được giữ nguyên.
+V9 kiểm tra phản hồi nguồn trước khi đưa trận Live lên Home. Nếu ID trận không có nguồn hợp lệ, Studio thử các video con và loại mục chỉ dẫn cài đặt. Số nguồn là số liên kết nhận được. Máy chủ không phát thử video nên hạn chế khu vực, liên kết hết hạn hoặc lỗi máy chủ phát vẫn có thể xảy ra. Kênh riêng do bạn tự khai báo được giữ nguyên.
 
 **Replay → F1** có thêm StremVerse Replay mặc định. Studio yêu cầu riêng Motorsport bên cạnh All, nhận diện chặng theo mã F1 và đưa phiên Race lên trước nếu có. Một chặng có thể chỉ có tập thử hoặc phân hạng. Thêm nguồn khác bằng mẫu ở trên. Lọc theo môn hoặc nguồn trong Discover.
 

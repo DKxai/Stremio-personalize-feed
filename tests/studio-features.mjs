@@ -544,6 +544,159 @@ test(
     );
 
     await t.test(
+      'V9 redirects repeated ranges to the exact winning RD file and isolates requests',
+      async (t) => {
+        const { RangePins, ReplayLinks, replayKey } =
+          await import('../studio/packages/server/dist/routes/api/rd-replay.js');
+        const { default: router } =
+          await import('../studio/packages/server/dist/routes/api/debrid.js');
+        const { createRequire } = await import('node:module');
+        const express = createRequire(
+          new URL('../studio/packages/server/package.json', import.meta.url),
+        )('express');
+        const app = express();
+        let address = ip;
+        app.use(
+          '/api/v1/debrid',
+          (req, res, next) => {
+            req.userIp = address;
+            next();
+          },
+          router,
+        );
+        const server = app.listen(0, '127.0.0.1');
+        await new Promise((resolve) => server.once('listening', resolve));
+        t.after(() => server.close());
+        const encrypted = encryptString(
+          JSON.stringify({ id: 'realdebrid', credential: 'fixture-v9' }),
+        ).data;
+        function makeRow(hash, meta = 'ep-one') {
+          return {
+            type: 'debrid',
+            service: { id: 'realdebrid', cached: true },
+            torrent: { infoHash: hash },
+            filename: 'test.mkv',
+            url: generatePlaybackUrl(
+              encrypted,
+              meta,
+              { type: 'torrent', hash, sources: [], fileIndex: 1 },
+              'test.mkv',
+            ),
+          };
+        }
+        const slow = makeRow(a),
+          fast = makeRow(b);
+        const cfg = {
+          maxAttempts: 1,
+          parallel: 2,
+          staggerMs: 15,
+          preferredGraceMs: 10,
+          maxWaitMs: 1500,
+          contentTypes: ['debrid'],
+          allowCrossType: false,
+          duplicateStaggerMs: 15,
+          sameReleaseLimit: 0,
+          onlySameReleaseFailover: false,
+        };
+        const profile = core.UserDataSchema.parse({
+          sortCriteria: { global: [{ key: 'resolution', direction: 'desc' }] },
+          formatter: { id: 'prism' },
+          presets: [],
+          services: [],
+          failover: { ...cfg, enabled: true },
+        });
+        const checked = await core.validateConfig(profile, { resourceRead: true, decryptValues: true });
+        assert.equal(checked.failover.parallel, 2);
+        assert.equal(checked.failover.maxAttempts, 1);
+        await core.buildPlayChain([slow, fast], cfg, 'fixture');
+        const ep2 = [makeRow(a, 'ep-two'), makeRow(b, 'ep-two')];
+        await core.buildPlayChain(ep2, cfg, 'fixture');
+        const origin = 'http://127.0.0.1:' + server.address().port;
+        const path = (row) => origin + new URL(row.url).pathname;
+        const request = (row, method = 'GET', start = 0) =>
+          fetch(path(row), {
+            method,
+            headers: { range: 'bytes=' + start + '-' },
+            redirect: 'manual',
+            signal: AbortSignal.timeout(3500),
+          });
+        const started = [],
+          hold = Promise.withResolvers();
+        t.after(() => hold.resolve());
+        t.mock.method(
+          StremThruService.prototype,
+          'addMagnet',
+          async function (magnet) {
+            const hash = magnet.includes(a) ? a : b;
+            started.push(hash);
+            if (hash === a) {
+              await hold.promise;
+              throw new Error('simulated delay');
+            }
+            return {
+              id: 'ok',
+              status: 'downloaded',
+              hash: b,
+              files: [
+                { name: 'test.mkv', link: 'fixture', index: 1, size: 5000 },
+              ],
+            };
+          },
+        );
+        t.mock.method(
+          StremThruService.prototype,
+          'generateTorrentLink',
+          async () => 'https://media.invalid/b',
+        );
+        assert.equal((await request(slow, 'HEAD')).status, 405);
+        assert.equal(started.length, 0);
+        const first = await request(slow);
+        assert.equal(first.status, 307);
+        assert.match(first.headers.get('server-timing'), /backup/);
+        assert.deepEqual(started, [a, b]);
+        for (const [method, start] of [
+          ['HEAD', 0],
+          ['GET', 0],
+          ['GET', 4096],
+          ['GET', 20],
+        ]) {
+          const r = await request(slow, method, start);
+          assert.equal(r.status, 307);
+          assert.equal(r.headers.get('location'), 'https://media.invalid/b');
+          assert.match(r.headers.get('server-timing'), /reuse/);
+          assert.match(r.headers.get('cache-control'), /no-store/);
+        }
+        assert.equal(started.length, 2);
+        assert.equal((await request(ep2[0], 'HEAD')).status, 405);
+        assert.equal((await request(fast, 'HEAD')).status, 405);
+        address = '192.0.2.8';
+        assert.equal((await request(slow, 'HEAD')).status, 405);
+        const pins = new RangePins();
+        pins.remember('session', 1, 600, 0);
+        assert.equal(pins.read('session', 'bytes=16000-', 310000), 1);
+        assert.equal(pins.read('session', 'bytes=-50', 310000), 1);
+        assert.equal(pins.read('session', 'bytes=0-', 310000), undefined);
+        assert.equal(pins.read('other', 'bytes=100-', 310000), undefined);
+        assert.equal(pins.read('session', 'bytes=100-', 601000), undefined);
+        const test = new ReplayLinks(1);
+        const r = parsePlaybackUrl(slow.url);
+        assert.equal(replayKey(r, 'a', undefined), undefined);
+        for (const k of Object.keys(r))
+          assert.notEqual(
+            replayKey(r, 'a', ip),
+            replayKey({ ...r, [k]: 'other' }, 'a', ip),
+          );
+        test.remember('one', 'https://media.invalid', 1, 0);
+        assert(test.read('one', 999));
+        assert.equal(test.read('one', 1000), undefined);
+        test.remember('two', 'https://media.invalid', 1000, 0);
+        test.remember('three', 'https://media.invalid', 1000, 0);
+        assert.equal(test.read('two', 1), undefined);
+        assert.equal(test.read('three', 300000), undefined);
+      },
+    );
+
+    await t.test(
       'Service Wrap starts RD before metadata, respects fast search and passes an owned cached link to the starter',
       async (t) => {
         const { resolveServiceWrappedStreams } =
