@@ -1,3 +1,8 @@
+import { PersonalDebrid, activeDebrid } from './personal-debrid';
+import {
+  isPersonalService,
+  selectDebrid,
+} from '../../../../../../core/src/utils/debrid-profile';
 import { useStatus } from '@/context/status';
 import { useUserData } from '@/context/userData';
 import { useState, useEffect } from 'react';
@@ -75,6 +80,20 @@ export function StreamServices() {
     'all' | ServiceCapability
   >('all');
 
+  function toggle(service: ConfiguredService, enabled: boolean) {
+    setUserData((prev) => {
+      const data = {
+        ...prev,
+        services: (prev.services ?? []).map((s) =>
+          s.id === service.id ? { ...s, enabled } : s
+        ),
+      };
+      return isPersonalService(service.id)
+        ? selectDebrid(data, activeDebrid(data))
+        : data;
+    });
+  }
+
   function handleDragEnd(event: any) {
     const { active, over } = event;
     if (!over) return;
@@ -126,7 +145,9 @@ export function StreamServices() {
         }
         return service;
       });
-      return newUserData;
+      return isPersonalService(modalService)
+        ? selectDebrid(newUserData, activeDebrid(newUserData))
+        : newUserData;
     });
     handleModalClose();
   };
@@ -221,6 +242,7 @@ export function StreamServices() {
 
   return (
     <>
+      <PersonalDebrid />
       {invalidServices.length > 0 && (
         <Alert
           intent="alert"
@@ -317,14 +339,7 @@ export function StreamServices() {
                   service={service}
                   meta={svcMeta}
                   onEdit={() => handleServiceClick(service.id)}
-                  onToggleEnabled={(v: boolean) => {
-                    setUserData((prev) => ({
-                      ...prev,
-                      services: (prev.services ?? []).map((s) =>
-                        s.id === service.id ? { ...s, enabled: v } : s
-                      ),
-                    }));
-                  }}
+                  onToggleEnabled={(v: boolean) => toggle(service, v)}
                 />
               );
             })
@@ -362,14 +377,7 @@ export function StreamServices() {
                       service={service}
                       meta={svcMeta}
                       onEdit={() => handleServiceClick(service.id)}
-                      onToggleEnabled={(v: boolean) => {
-                        setUserData((prev) => ({
-                          ...prev,
-                          services: (prev.services ?? []).map((s) =>
-                            s.id === service.id ? { ...s, enabled: v } : s
-                          ),
-                        }));
-                      }}
+                      onToggleEnabled={(v: boolean) => toggle(service, v)}
                     />
                   );
                 })

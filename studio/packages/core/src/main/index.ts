@@ -6,6 +6,7 @@ import {
   UserData,
 } from '../db/index.js';
 import { Cache, createLogger, IdParser, userScopeKey } from '../utils/index.js';
+import { playbackDebrid } from '../utils/debrid-profile.js';
 import { withVariantSelector } from '../variants/runtime.js';
 import Proxifier from '../streams/proxifier.js';
 import StreamLimiter from '../streams/limiter.js';
@@ -44,6 +45,7 @@ export class AIOStreams {
   private ctx: AIOStreamsContext;
 
   constructor(userData: UserData, options?: AIOStreamsOptions) {
+    userData = playbackDebrid(userData);
     const filterer = new Filterer(userData);
     const precomputer = new Precomputer(userData);
     this.ctx = {

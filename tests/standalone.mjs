@@ -70,6 +70,8 @@ test('standalone Studio protects the owner, saves a config and keeps the new fee
     PUBLIC_BASE_URL: base,
     NODE_USE_ENV_PROXY: '0',
     STUDIO_ENABLED: 'true',
+    // The test saves and reloads all four modes in one five-second window.
+    USER_API_RATE_LIMIT_MAX_REQUESTS: '32',
     STUDIO_PUBLIC_REPLAYS: 'false',
     STUDIO_SECRET_KEY: randomBytes(32).toString('hex'),
     STUDIO_ADMIN_AUTH: 'admin:' + password,
@@ -160,9 +162,12 @@ test('standalone Studio protects the owner, saves a config and keeps the new fee
   }
   await start();
   assert.equal((await call('/')).headers.get('location'), '/stremio/configure');
-  assert.equal((await (await call('/health')).json()).build,'studio-merged-v6');
+  assert.equal((await (await call('/health')).json()).build,'studio-debrid-v7');
   assert.equal((await call('/manifest.json')).headers.get('location'),'/stremio/manifest.json');
   assert.ok(!(await session()).ok);
+  const checkPathRD='/api/v1/debrid/account/check';
+  const testBody={service:'realdebrid',key:'test-placeholder'};
+  assert.ok([401,403].includes((await call(checkPathRD,'POST',testBody)).status));
   assert.equal(
     (await call('/api/profiles', 'POST', { genres: ['Drama'], favorites: [] }))
       .status,
@@ -185,6 +190,11 @@ test('standalone Studio protects the owner, saves a config and keeps the new fee
   const profile = async () =>
     (await (await call('/api/profile')).json()).profile;
   assert.equal((await hub()).owner, true);
+  assert.equal((await call(checkPathRD,'POST',testBody,{origin:'https://other.invalid'})).status,403);
+  const badCheck=await call(checkPathRD,'POST',{...testBody,service:'not-a-provider'});
+  assert.equal(badCheck.status,400);
+  assert.match(badCheck.headers.get('cache-control'),/no-store/);
+  assert(!(await badCheck.text()).includes(testBody.key));
   assert.equal((await hub()).streamEnabled, false);
   assert.equal((await profile()).region, 'VN');
   assert.ok(
@@ -320,6 +330,29 @@ test('standalone Studio protects the owner, saves a config and keeps the new fee
     authorization:
       'Basic ' + Buffer.from(uuid + ':Test-1!' + password).toString('base64'),
   };
+  const {selectDebrid}=await import('../studio/packages/core/dist/utils/debrid-profile.js');
+  const savedConfig=async()=>{
+    const response=await call('/api/v1/user?raw=true','GET',null,headers);
+    assert.equal(response.status,200,'read saved config, HTTP '+response.status);
+    return (await response.json()).data.userData;
+  };
+  let rdProfile={...await savedConfig(),services:[
+    {id:'realdebrid',enabled:false,credentials:{apiKey:'rd-local-fixture'}},
+    {id:'torbox',enabled:true,credentials:{apiKey:'tb-local-fixture'}},
+  ],serviceWrap:{enabled:true,services:['torbox']}};
+  for (const selection of [['realdebrid'],['realdebrid','torbox'],['torbox'],[],['realdebrid']]){
+    const changed=selectDebrid(rdProfile,selection);
+    const put=await call('/api/v1/user','PUT',{config:changed},headers);
+    assert.equal(put.status,200);
+    const readback=await savedConfig();
+    rdProfile=readback;
+    assert.deepEqual(readback.services.filter(s=>s.enabled).map(s=>s.id),selection);
+    assert.equal(readback.services.find(s=>s.id==='torbox').credentials.apiKey,'tb-local-fixture');
+    assert.equal(readback.services.find(s=>s.id==='realdebrid').credentials.apiKey,'rd-local-fixture');
+    if(selection.length)assert.deepEqual(readback.serviceWrap.services,selection);
+  }
+  const safeManifest=await (await call(root+'/manifest.json')).text();
+  assert(!safeManifest.includes('rd-local-fixture') && !safeManifest.includes('tb-local-fixture'));
   const choose=(enabled,origin=base)=>call('/api/v1/linked-accounts/personal','POST',{enabled},{...headers,origin});
   assert.equal((await choose(true,'https://other.invalid')).status,403);
   assert.equal((await (await choose()).json()).data.enabled,true);

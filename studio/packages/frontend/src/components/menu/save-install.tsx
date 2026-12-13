@@ -860,7 +860,7 @@ export function StremioInstall({
               intent="primary"
               className="w-full shadow-md"
             >
-              Cài bản gộp V6 · Nhận nguồn sớm
+              Cài bản gộp V7 · Nhận nguồn sớm
             </Button>
             <Button
               onClick={() =>
@@ -904,7 +904,7 @@ export function StremioInstall({
           </p>
           <CompatibleClientLogos />
           {manifestUrl && <details className="rounded-lg border border-gray-700 p-3 text-sm">
-            <summary className="cursor-pointer font-medium">Cài nhanh V6 · Tách nguồn và phụ đề</summary>
+            <summary className="cursor-pointer font-medium">Cài nhanh V7 · Tách nguồn và phụ đề</summary>
             <p className="my-2 text-gray-400">Lưu cấu hình rồi chọn Bật tải từng nguồn trong Linked accounts. Nếu cài thủ công, gỡ bản gộp hoặc bộ cũ rồi cài 6 mục nguồn. Nếu cấu hình có addon phụ đề, cài thêm các mục phụ đề muốn dùng. Tải song song sẽ bỏ qua nhóm điều kiện và tải trước. Chọn All để xem kết quả.</p>
             <div className="grid grid-cols-2 gap-2">
               {(Object.keys(installation) as InstallBatch[]).map((b,i) => <Button key={b} intent="gray-outline"

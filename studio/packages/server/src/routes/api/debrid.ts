@@ -23,6 +23,7 @@ import {
   onPlay,
   FeatureControl,
   testQbittorrent,
+  isEncrypted,
 } from '@aiostreams/core';
 import { z, ZodError } from 'zod';
 import {
@@ -30,10 +31,49 @@ import {
   mapDebridErrorToStaticFile,
 } from '../../utils/static-errors.js';
 import { corsMiddleware } from '../../middlewares/cors.js';
+import { requireAdmin } from '../../middlewares/auth.js';
+import { checkDebridAccount } from './debrid-account.js';
 import { loginRateLimiter } from '../../middlewares/ratelimit.js';
 import { createResponse } from '../../utils/responses.js';
 const router: Router = Router();
 const logger = createLogger('server');
+
+// Owner-only Studio action, before the public playback CORS middleware.
+router.post(
+  '/account/check',
+  requireAdmin,
+  loginRateLimiter,
+  async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    const origin = req.app.locals.personalOrigin;
+    if (
+      !origin ||
+      req.get('origin') !== origin ||
+      !req.is('application/json')
+    ) {
+      res.status(403).json({ status: 'forbidden' });
+      return;
+    }
+    const input = z
+      .object({
+        service: z.enum(['realdebrid', 'torbox']),
+        key: z.string().trim().min(8).max(512),
+      })
+      .strict()
+      .safeParse(req.body);
+    if (!input.success || isEncrypted(input.data.key)) {
+      res.status(400).json({ status: 'format' });
+      return;
+    }
+    if (FeatureControl.disabledServices.has(input.data.service)) {
+      res.status(403).json({ status: 'disabled' });
+      return;
+    }
+    res.json({
+      status: await checkDebridAccount(input.data.service, input.data.key),
+    });
+  }
+);
 
 router.use(corsMiddleware);
 
