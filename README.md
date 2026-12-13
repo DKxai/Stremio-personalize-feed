@@ -1,10 +1,10 @@
 # Personal Hub · Botkeep
 
-Bản triển khai dành cho GitHub Import. Mã nguồn đầy đủ và bộ build Docker nằm ở [bản nguồn 919bde3](https://github.com/DKxai/Stremio-personalize-feed/tree/919bde3a8dd6024a435784d75649799653359173). Nhánh này đóng gói sẵn Feed, Studio, giao diện và trình phát web. Không merge nhánh triển khai ngược vào main.
+Bản triển khai dành cho GitHub Import. Mã nguồn đầy đủ và bộ build Docker nằm ở [bản nguồn a41e06b](https://github.com/DKxai/Stremio-personalize-feed/tree/a41e06b875a92267f3f7c386a541a8c8d393bd4f). Nhánh này đóng gói sẵn Feed, Studio, giao diện và trình phát web. Không merge nhánh triển khai ngược vào main.
 
 ## Cập nhật Studio đang chạy
 
-Dùng nhánh **botkeep-progressive** và **Merge files**. Giữ nguyên thư mục dữ liệu, .env và khóa. Khởi động lại một lần, kiểm tra `/health` có `build` bằng `studio-merged-v6`. Đăng nhập đúng hồ sơ rồi chọn **Stremio → Đồng bộ bản gộp**. Nếu đang dùng bộ tách, chọn **Linked accounts → Gộp lại nguồn** trước. Mở lại Stremio. Dùng **Dành cho bạn → Nguồn ngay** để xem danh sách tiếp tục cập nhật trên web. Xem [hướng dẫn cài đặt](docs/STUDIO.md#cài-vào-stremio).
+Dùng nhánh **botkeep-progressive** và **Merge files**. Giữ nguyên thư mục dữ liệu, .env và khóa. Khởi động lại một lần, kiểm tra `/health` có `build` bằng `studio-debrid-v7`. Mở hồ sơ cũ trong **Services → Accounts → Nguồn Debrid**, [chọn dịch vụ và lưu](docs/STUDIO.md#chọn-real-debrid-hoặc-torbox). Nếu manifest thay đổi, chọn **Stremio → Đồng bộ bản gộp**. Nếu đang dùng bộ tách, chọn **Linked accounts → Gộp lại nguồn** trước. Mở lại Stremio. Dùng **Dành cho bạn → Nguồn ngay** để xem danh sách tiếp tục cập nhật trên web. Xem [hướng dẫn cài đặt](docs/STUDIO.md#cài-vào-stremio).
 
 ## Cập nhật đang tạm dừng
 

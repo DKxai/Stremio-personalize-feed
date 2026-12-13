@@ -250,3 +250,107 @@ test('RPDB personal catalog respects overrides and keeps cached TMDB originals i
   const [series] = await catalogPosters({...user,usePosterRedirectApi:true},data,'series');
   assert.match(series.poster,/\/api\/v1\/posters\/rpdb/);
 });
+
+const {selectDebrid,playbackDebrid} = await import('../studio/packages/core/dist/utils/debrid-profile.js');
+const {checkDebridAccount} = await import('../studio/packages/server/dist/routes/api/debrid-account.js');
+const oldProfile = {
+  addonName:'TorBox VN · 4K',
+  services:[
+    {id:'torbox',enabled:true,credentials:{apiKey:'tb-fixture-only'}},
+    {id:'realdebrid',enabled:false,credentials:{apiKey:'rd-fixture-only'}},
+  ],
+  serviceWrap:{enabled:true,presets:['b02'],services:['torbox']},
+  presets:[
+    {type:'library',instanceId:'b01',options:{name:'TorBox Library',services:['torbox']}},
+    {type:'torrentio',instanceId:'b02',options:{}},
+    {type:'anime-tosho-new',instanceId:'b05',options:{services:['torbox']}},
+    {type:'opensubtitles-v3-plus',instanceId:'b06',options:{language:['vi','en']}}
+  ],
+  variants:[{id:'hd',script:'set addonName = "TorBox VN · Full HD"\nset preferredResolutions = ["1080p"]'}],
+  excludeUncached:true,preferredResolutions:['2160p','1080p'],
+};
+
+for (const active of [['realdebrid'],['torbox'],['realdebrid','torbox'],[]]){
+  test('4K profile switches providers and keeps keys isolated for '+(active.join('+')||'both off'),()=>{
+    const before=structuredClone(oldProfile);
+    const config=selectDebrid(before,active);
+    const playback=playbackDebrid(config);
+    assert.deepEqual(before,oldProfile);
+    assert.equal(playback.excludeUncached,true);
+    assert.deepEqual(playback.preferredResolutions,before.preferredResolutions);
+    assert.deepEqual(playback.presets.at(-1),before.presets.at(-1));
+    for(const provider of before.services){
+      const expected=active.includes(provider.id);
+      assert.equal(config.services.find(s=>s.id===provider.id).enabled,expected);
+      assert.equal(JSON.stringify(playback).includes(provider.credentials.apiKey),expected);
+    }
+    if(active.length){
+      assert.deepEqual(config.serviceWrap.services,active);
+      assert.deepEqual(playback.presets[0].options.services,active);
+      assert.deepEqual(playback.presets[2].options.services,active);
+    }else{
+      assert(!playback.presets.some(p=>p.type==='library'||p.type==='anime-tosho-new'));
+      assert(!playback.services.length);
+    }
+    const restored=selectDebrid(config,['realdebrid']);
+    assert.equal(restored.addonName,'Real-Debrid VN · 4K');
+    assert.equal(restored.presets[0].options.name,'Real-Debrid Library');
+    assert.match(restored.variants[0].script,/Real-Debrid VN · Full HD/);
+    assert.equal(restored.services.find(s=>s.id==='realdebrid').credentials.apiKey,'rd-fixture-only');
+  });
+}
+
+test('switches leave unrelated services, custom manifests, user labels and non-target selectors alone',()=>{
+  const config=structuredClone(oldProfile);
+  config.addonName='Personal cinema';
+  config.serviceWrap.services=['alldebrid'];
+  config.presets.push({type:'custom',options:{manifestUrl:'https://example.org/torbox/manifest.json'}});
+  config.services.push({id:'alldebrid',enabled:true,credentials:{apiKey:'other-fixture'}});
+  const next=selectDebrid(config,['realdebrid']);
+  assert.deepEqual(next.services.at(-1),config.services.at(-1));
+  assert.equal(next.addonName,config.addonName);
+  assert.deepEqual(next.variants,config.variants);
+  assert.deepEqual(next.serviceWrap,config.serviceWrap);
+  assert.deepEqual(next.presets.at(-1),config.presets.at(-1));
+  const automatic=selectDebrid({...config,serviceWrap:{enabled:true,services:[]}},['realdebrid']);
+  assert.deepEqual(automatic.serviceWrap.services,[]);
+});
+
+test('account check uses only fixed provider endpoints, no redirects, no credential or account details in replies',async()=>{
+  const calls=[];
+  const check=async(url,init)=>{
+    assert.equal(init.redirect,'error');
+    assert.equal(init.cache,'no-store');
+    assert.equal(init.method,'GET');
+    assert.equal(init.headers.Authorization,'Bearer fixture-only-key');
+    calls.push(url);
+    return Response.json(url.includes('real-debrid')?
+      {type:'premium',premium:3600,email:'hidden@example.org'}:
+      {success:true,data:{plan:0,email:'hidden@example.org'}});
+  };
+  assert.equal(await checkDebridAccount('realdebrid',' fixture-only-key ',check),'premium');
+  assert.equal(await checkDebridAccount('torbox','fixture-only-key',check),'free');
+  assert.equal(await checkDebridAccount('fake','fixture-only-key',check),'format');
+  assert.equal(await checkDebridAccount('torbox','https://bad.example/',check),'format');
+  assert.deepEqual(calls,['https://api.real-debrid.com/rest/1.0/user','https://api.torbox.app/v1/api/user/me?settings=false']);
+  for(const [code,reason] of [[401,'invalid'],[403,'denied'],[429,'limited'],[500,'unavailable']]){
+    assert.equal(await checkDebridAccount('realdebrid','fixture-only-key',async()=>new Response('fixture-only-key',{status:code})),reason);
+  }
+  assert.equal(await checkDebridAccount('realdebrid','fixture-only-key',async()=>{throw Error('fixture-only-key');}),'unavailable');
+  assert.equal(await checkDebridAccount('realdebrid','fixture-only-key',async()=>Response.json({type:'free',premium:0})),'free');
+});
+
+test('switch off an automatic library without changing the saved preset or losing the previous key',()=>{
+  const library={type:'library',instanceId:'b01',options:{}};
+  const torbox={type:'torbox-search',instanceId:'b02',options:{}};
+  const profile={...oldProfile,services:[oldProfile.services[0]],presets:[library,torbox]};
+  const rd=selectDebrid(profile,['realdebrid']);
+  assert.deepEqual(rd.services[1],{id:'realdebrid',enabled:true,credentials:{}});
+  assert.deepEqual(playbackDebrid(rd).presets,[library]);
+  const off=selectDebrid(rd,[]);
+  assert.deepEqual(playbackDebrid(off).presets,[]);
+  assert.deepEqual(off.presets,profile.presets);
+  const restored=playbackDebrid(selectDebrid(off,['torbox']));
+  assert.deepEqual(restored.presets,profile.presets);
+  assert.equal(restored.services[0].credentials.apiKey,'tb-fixture-only');
+});
