@@ -62,6 +62,7 @@ export class FeedService {
   private revision = 0;
   private readonly engine = new RecommendationEngine();
   private readonly signals = new TtlCache<ProfileSignals>(100, 300_000);
+  private readonly localSignals = new Map<string, ProfileSignals>();
   private readonly loadingSignals = new Map<string, Promise<ProfileSignals>>();
 
   private readonly home?: HomeSnapshots;
@@ -78,6 +79,7 @@ export class FeedService {
   async close() {
     this.closed=true;if(this.lookaheadTimer)clearTimeout(this.lookaheadTimer);
     await this.lookahead;await this.home?.close();
+    await Promise.allSettled(this.loadingSignals.values());
   }
   private queueLookahead(key:string,state:DiscoveryList,target:number,load:()=>Promise<void>) {
     if(this.closed || !this.scrollPrefetch || this.library.mode!=='tmdb' || state.finished || state.titles.length>=target || target>1000) return;
@@ -142,6 +144,23 @@ export class FeedService {
     );
   }
 
+  // Imported history can require up to thirty remote lookups. The visible
+  // strip can rank with the local history while the rest fills in for scroll.
+  private async homeSignals(profile: Profile): Promise<ProfileSignals> {
+    if (!this.scrollPrefetch) return this.profileSignals(profile);
+    const key = `${profile.id}:${profile.version}`;
+    const full = withScope(new PriorityScope('background'), () => this.profileSignals(profile));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([full, new Promise<ProfileSignals>(resolve => {
+        timer = setTimeout(() => {
+          this.metrics.increment('ranking.local_first');
+          resolve(this.localSignals.get(key) ?? { seeds: [], community: undefined });
+        }, 150);
+      })]);
+    } finally { clearTimeout(timer); }
+  }
+
   private async profileSignals(profile: Profile) {
     const key = `${profile.id}:${profile.version}`;
     const cached = this.signals.get(key);
@@ -170,6 +189,7 @@ export class FeedService {
       }
       // Only the recent subset may cause remote lookups. Older evidence is local-only.
       const missing = recent.filter(id => !known.has(id));
+      if (missing.length) this.localSignals.set(key, {seeds: history.flatMap(id => known.get(id) ?? []), community});
       const results = await Promise.allSettled(missing.map(id => this.seed(id, profile.itemTypes?.[id], region)));
       let incomplete = false;
       for (const result of results) {
@@ -185,7 +205,7 @@ export class FeedService {
       const signals = { seeds, community };
       this.signals.set(key, signals, incomplete ? 30_000 : 300_000);
       return signals;
-    })().finally(() => this.loadingSignals.delete(key));
+    })().finally(() => {this.localSignals.delete(key);this.loadingSignals.delete(key);});
     this.loadingSignals.set(key, task);
     return task;
   }
@@ -351,12 +371,12 @@ export class FeedService {
       view.country ? code === view.country : ['GB', 'JP', 'KR', 'CN'].includes(code))) && (!theme || [...title.genres, ...title.keywords].some(value => theme.test(value)))
       && (!window || inReleaseWindow(latestRelease(title, today), ...window, today));
     const slicedRows=new Set<CatalogId>(['recommended','anime','gems','because','top','genres','lang-ko','lang-en','lang-ja','lang-zh','korean','japanese','chinese','animation','tv-shows','gameshow','anime-completed','anime-gems','donghua']);
-    const quick = Boolean(this.library.homeCandidates && !query.genre && ['recommended', 'anime', 'gems', 'lang-ko', 'lang-en', 'lang-ja', 'lang-zh', 'korean', 'japanese', 'chinese'].includes(id));
+    const quick = Boolean(this.library.homeCandidates && !query.genre && ['recommended', 'anime', 'gems', 'recent', 'trending', 'anime-season', 'anime-episodes', 'lang-ko', 'lang-en', 'lang-ja', 'lang-zh', 'korean', 'japanese', 'chinese'].includes(id));
     return this.paginate(key, query.skip, DISCOVERY_PAGE_SIZE, async state => {
       if (quick && state.nextPage === 0) {
         const [batch, signals] = await Promise.all([
           this.library.homeCandidates!(profile, type, id),
-          this.profileSignals(profile),
+          this.homeSignals(profile),
         ]);
         const titles = this.engine.recommend(profile, type, id, batch.titles.filter(eligible),
           signals.seeds, 'home/' + state.revision + '/' + batch.revision, signals.community);
@@ -367,7 +387,7 @@ export class FeedService {
         return { titles: titles.filter(eligible), more: Boolean(this.library.discoverPage) };
       }
       const page = quick || id === 'recommended' ? state.nextPage : state.nextPage + 1;
-      // Preserve complete first batches for Home, dates and platform ordering.
+      // Continue from the recorded offset, including time-sensitive rows.
       // Discover may continue within the same source round instead of hydrating 80+ IDs at once.
       const sliced = state.sourceOffset !== undefined || (this.scrollPrefetch && slicedRows.has(id) && (state.nextPage > 0 || Boolean(query.genre) || !identity));
       const [slice, signals] = await Promise.all([

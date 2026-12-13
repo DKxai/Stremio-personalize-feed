@@ -69,7 +69,8 @@ class StreamFetcher {
 
   public async fetch(
     addons: Addon[],
-    context: StreamContext
+    context: StreamContext,
+    resourceId = context.id
   ): Promise<{
     streams: ParsedStream[];
     errors: {
@@ -85,7 +86,7 @@ class StreamFetcher {
     /** Summed across addon groups. */
     mediaInfoMs: number;
   }> {
-    const { type, id, queryType } = context;
+    const { type, queryType } = context;
 
     context.startAllFetches();
     startRemuxDbLookup(context, this.userData);
@@ -144,7 +145,7 @@ class StreamFetcher {
       const start = Date.now();
 
       try {
-        const streams = await new Wrapper(addon).getStreams(type, id);
+        const streams = await new Wrapper(addon).getStreams(type, resourceId);
         const errorStreams = streams.filter(
           (s) => s.type === constants.ERROR_STREAM_TYPE
         );

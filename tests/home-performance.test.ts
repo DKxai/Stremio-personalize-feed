@@ -92,3 +92,26 @@ test('history uses one shared local read and bounds remote lookups to recent evi
     assert(!lookups.includes(likes[8]!));
   } finally {await feed.close();}
 });
+
+test('a missing history item cannot hold every Home row behind a slow remote lookup',async()=>{
+  let release!:()=>void;
+  const gate=new Promise<void>(resolve=>{release=resolve;});
+  let calls=0;
+  const {TITLES}=await import('../packages/metadata/fixtures.js');
+  const batch={titles:TITLES.filter(t=>t.type==='movie').slice(0,12),revision:'warm',source:'tmdb' as const};
+  const feed=new FeedService({
+    mode:'tmdb',search:async()=>[],cachedTitles:async()=>[],
+    resolve:async()=>{calls++; await gate;return undefined;},
+    candidates:async()=>batch,homeCandidates:async()=>batch,
+  },undefined,Date.now,undefined,undefined,true);
+  const imported={...profile,likes:['tt9876543']};
+  let deadline:ReturnType<typeof setTimeout>|undefined;
+  try {
+    const rows=await Promise.race([
+      Promise.all([feed.page(imported,'movie','recommended',{skip:0}),feed.page(imported,'movie','gems',{skip:0})]),
+      new Promise<never>((_,reject)=>{deadline=setTimeout(()=>reject(Error('Home stalled on history')),1500);}),
+    ]);
+    assert(rows[0].length>0);
+    assert.equal(calls,1);
+  } finally {clearTimeout(deadline);release();await feed.close();}
+});

@@ -445,7 +445,9 @@ export class LiveLibrary implements LibrarySource {
     const start = sliceOffset ?? 0;
     let size = allIds.length;
     if (sliceOffset !== undefined) size = catalog === 'recommended' ? 12 : 20;
-    else if (round < 0) size = catalog === 'recommended' ? 8 : 16;
+    // The first visible strip only needs eight posters. Preserve the exact
+    // source position below so scrolling can resume within the same round.
+    else if (round < 0) size = platformRow || airing ? 12 : 8;
     else if (round === 0) size = 40;
     const ids = allIds.slice(start, start + size);
     const end = start + ids.length;
@@ -464,7 +466,7 @@ export class LiveLibrary implements LibrarySource {
       .filter(t => !filters.genre || t.genres.includes(filters.genre));
     return {
       more, nextOffset, sourceOrder: round < 0 || sliceOffset !== undefined ? createHash('sha256').update(allIds.join(',')).digest('hex') : undefined,
-      titles: filtered.map(t => catalog === 'trending' ? { ...t, weeklyTrend: 1 - ids.indexOf(t.tmdbId!) / Math.max(1, ids.length) } : t),
+      titles: filtered.map(t => catalog === 'trending' ? { ...t, weeklyTrend: 1 - allIds.indexOf(t.tmdbId!) / Math.max(1, allIds.length) } : t),
       revision: `${today}:${Math.floor(this.now().getTime() / 1_800_000)}`, source: 'tmdb',
     };
   }

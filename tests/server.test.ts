@@ -253,10 +253,10 @@ test('performance dashboard is authenticated and exposes aggregate diagnostics w
   assert.equal((await app.inject(catalog())).statusCode,200);
   const response=await app.inject({url:'/api/performance',headers:authorization()});
   assert.equal(response.statusCode,200);
-  const data=response.json();assert.equal(data.build,'personal-hub-sports-v2');assert(data.memory.rssMb>0);
+  const data=response.json();assert.equal(data.build,'personal-hub-fast-v3');assert(data.memory.rssMb>0);
   assert(data.latency['catalog.home']?.count>0);
   assert(!response.body.includes(token));
-  assert.equal((await app.inject('/health')).json().version,'0.7.0');
+  assert.equal((await app.inject('/health')).json().version,'0.7.1');
 });
 
 test('hub rules require owner, persist across restart, reject stale edits and hide private URLs',async()=>{
@@ -286,20 +286,22 @@ test('only the owner can link approved manifests, restore encrypted links and re
   const options={...config,hubProfileId:userId,streamConfigure:'https://aio.example/configure'};
   const hub=await buildServer(db,options);
   const link={method:'PUT' as const,url:'/api/hub/connection',headers:authorization()};
+  const stremverse={kind:'stremverse',manifest:'https://stremverse1.alwaysdata.net/manifest.json'};
+  const formulio={kind:'formulio',manifest:'https://formulio.hayd.uk/private-123/manifest.json'};
   const sports={kind:'sports',manifest:'stremio://sports.highfly.to/private-123/manifest.json'};
   const aio={kind:'aio',manifest:'https://aio.example/stremio/private-123/manifest.json'};
   const get={url:'/api/hub',headers:authorization()};
   try {
     assert.equal((await hub.inject({...link,headers:{authorization:'Bearer '+otherToken},payload:sports})).statusCode,403);
-    for (const payload of [{...aio,kind:'sports'},{...sports,kind:'aio'},{...sports,manifest:'https://sports.highfly.to/manifest.json'},
+    for (const payload of [{...sports,kind:'formulio'},{...formulio,kind:'stremverse'},{...aio,kind:'sports'},{...sports,kind:'aio'},{...sports,manifest:'https://sports.highfly.to/manifest.json'},
       {...sports,manifest:'https://sports.highfly.to.example/private-123/manifest.json'},{kind:'sports'}]) {
       const response=await hub.inject({...link,payload});
       assert.equal(response.statusCode,400);
       assert(!response.body.includes('private-123'));
     }
-    for (const payload of [sports,aio]) assert.equal((await hub.inject({...link,payload})).statusCode,200);
+    for (const payload of [sports,aio,formulio,stremverse]) assert.equal((await hub.inject({...link,payload})).statusCode,200);
     const rows=await db.hubConnection.findMany({where:{userId}});
-    assert.equal(rows.length,2);
+    assert.equal(rows.length,4);
     assert(rows.every(row=>!Buffer.from(row.ciphertext,'base64').toString().includes('private-123')));
     assert(!(await hub.inject(get)).body.includes('private-123'));
     assert(!(await hub.inject('/'+otherToken+'/manifest.json')).body.includes('pf-sports-now'));
@@ -308,8 +310,8 @@ test('only the owner can link approved manifests, restore encrypted links and re
   try {
     const manifest='/'+token+'/manifest.json';
     assert((await restarted.inject(manifest)).body.includes('pf-sports-now'));
-    assert.deepEqual((await restarted.inject(get)).json().connections.sort(),['aio','sports']);
-    for (const kind of ['aio','sports']) {
+    assert.deepEqual((await restarted.inject(get)).json().connections.sort(),['aio','formulio','sports','stremverse']);
+    for (const kind of ['aio','formulio','sports','stremverse']) {
       assert.equal((await restarted.inject({...link,payload:{kind,manifest:null}})).statusCode,200);
     }
     assert(!(await restarted.inject(manifest)).body.includes('pf-sports-now'));
@@ -363,6 +365,7 @@ test('Sports Streams catalog, genre, meta and playback share the verified HLS ev
   let probes=0;
   global.fetch=async input=>{
     const url=new URL(String(input));
+    if (url.pathname.endsWith('/manifest.json')) return Response.json({catalogs:[{type:'sport',id:'sports_live'}]});
     if (url.pathname.includes('/catalog/')) return Response.json({metas:[
       {id:'streamed:race',name:'Formula 1 Grand Prix',releaseInfo:'LIVE',description:'LIVE NOW'},
       {id:'leaf:sports',name:'Sports TV',releaseInfo:'LIVE',description:'Live IPTV Recording LIVE NOW'},
@@ -380,7 +383,54 @@ test('Sports Streams catalog, genre, meta and playback share the verified HLS ev
     assert.deepEqual((await hub.inject(catalog+'genre='+encodeURIComponent('Bóng đá')+'.json')).json().metas,[]);
     const suffix='/tv/'+metas[0].id+'.json';
     assert.equal((await hub.inject(base+'/meta'+suffix)).json().meta.name,'Formula 1 Grand Prix');
+    assert.equal(probes,0);
     assert.equal((await hub.inject(base+'/stream'+suffix)).json().streams.length,1);
     assert.equal(probes,2);
   } finally {global.fetch=original;await hub.close();}
+});
+
+test('a slow movie provider does not hold a title already shown on Home or repeat the source search',async()=>{
+  const original=global.fetch;
+  const id='tt8763432';
+  const {profile}=(await app.inject({url:'/api/profile',headers:authorization()})).json();
+  const {feedPreferences}=await import('../packages/shared/preferences.js');
+  const {MetadataStore}=await import('../packages/metadata/store.js');
+  const {TITLES}=await import('../packages/metadata/fixtures.js');
+  const movie={...TITLES.find(t=>t.type==='movie')!,id,name:'Local'};
+  await new MetadataStore(db).save(movie,feedPreferences(profile).region);
+  let release!:()=>void;
+  const gate=new Promise<void>(resolve=>{release=resolve;});
+  let sources=0,details=0;
+  global.fetch=async input=>{
+    const url=new URL(String(input));
+    if (url.host==='v3-cinemeta.strem.io') {
+      details++;
+      await gate;
+      return Response.json({meta:{id,name:'Full detail',type:'movie'}});
+    }
+    if (url.host!=='aio.example') throw Error('Unexpected host');
+    sources++;
+    return Response.json({streams:[{url:'https://media.example/film'}]});
+  };
+  const hub=await buildServer(db,{...config,hubProfileId:userId,streamManifest:'https://aio.example/private/manifest.json'});
+  let deadline:ReturnType<typeof setTimeout>|undefined;
+  try {
+    const headers=authorization();
+    const {rules,revision}=(await hub.inject({url:'/api/hub',headers})).json();
+    assert.equal((await hub.inject({url:'/api/hub/rules',method:'PUT',headers,payload:{revision,rules:{...rules,prefetch:true}}})).statusCode,200);
+    const url='/'+token+'/meta/movie/'+id+'.json';
+    const preview=await Promise.race([
+      hub.inject(url),
+      new Promise<never>((_,reject)=>{deadline=setTimeout(()=>reject(Error('Movie request stalled')),1800);}),
+    ]);
+    assert.equal(preview.json().meta.name,'Local');
+    assert.equal(preview.json().cacheMaxAge,0);
+    assert.equal(sources,1);
+    release();
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal((await hub.inject(url)).json().meta.name,'Full detail');
+    assert.equal((await hub.inject('/'+token+'/stream/movie/'+id+'.json')).json().streams.length,1);
+    assert.equal(details,1);
+    assert.equal(sources,1);
+  } finally {clearTimeout(deadline);release();global.fetch=original;await hub.close();}
 });

@@ -10,11 +10,12 @@ Chế độ Studio chạy giao diện quản lý add-on, nguồn phim, Dành cho
 
 Movie + Series + Anime, chạy bằng **Node.js 22, TypeScript, Fastify, Stremio Add-on SDK và Prisma / SQLite**. Không host phim. Chủ server có thể kết nối nguồn phát riêng. Các Add-on phát nội dung hiện có vẫn dùng IMDb ID và episode ID từ Cinemeta.
 
-## Personal Hub 0.7.0
+## Personal Hub 0.7.1
 
-- **Dành cho bạn** ưu tiên tải trước các hàng Home khác, học từ lịch sử cục bộ dài hơn và giải thích gợi ý theo đạo diễn hoặc chủ đề.
-- **Mở tập** lấy thẳng danh sách từ Cinemeta, có tùy chọn tìm trước nguồn và trả kết quả sớm. Quản lý ba tầng nguồn, bộ lọc, AIOStreams và thống kê thời gian chờ.
-- **Thể thao** tách live đã kiểm tra HLS và xem lại từ Sports Streams. Lọc F1, bóng đá hoặc môn khác.
+- **Home** tải một phần từng hàng trước, giữ chỗ cuộn và dùng lịch sử có sẵn trong lúc cập nhật thông tin phim cũ.
+- **Mở phim** lấy chi tiết trực tiếp theo IMDb, dùng lại kết quả và cho phép tìm nguồn trước. Studio có chế độ trả nhanh khi đã có kết quả Real-Debrid trong cache.
+- **Phim châu Á** nhận diện tên song ngữ, giữ tên gốc khi bản dịch lỗi và thử ID TMDB khi nguồn hỗ trợ.
+- **Live & Replay** đọc catalog của Studio, Sports Streams, StremVerse và Formulio. Lọc F1 để xem từng phiên đua đã có trong nguồn.
 
 Xem [cách bật, giới hạn và kết quả đo](docs/PERSONAL-HUB.md). Cần đặt `HUB_PROFILE_ID` để dùng các nguồn riêng.
 

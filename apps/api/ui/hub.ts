@@ -40,11 +40,11 @@ export const hubPanels = `
       <label>Số kết quả tối đa<input id="rule-limit" type="number" min="1" max="150"></label>
     </div>
     <p>Phân tách từ khóa bằng dấu phẩy. Nguồn thiếu thông tin dung lượng hoặc độ phân giải vẫn có thể xuất hiện.</p>
-    <h3>Tốc độ mở tập</h3>
+    <h3>Tốc độ mở phim và tập</h3>
     <label><input id="rule-quick" type="checkbox">Trả nguồn nhanh</label>
     <p>Khi có nhiều nguồn cùng tầng, đợi thêm tối đa 200 ms sau kết quả qua bộ lọc. Tắt để đợi đủ các nguồn.</p>
-    <label><input id="rule-prefetch" type="checkbox">Tìm trước nguồn cho một tập</label>
-    <p>Khi mở series, gửi trước một yêu cầu tìm nguồn cho tập chưa xem tiếp theo. Có thể tốn lượt tra cứu dù bạn chưa bấm xem. Không tải video.</p>
+    <label><input id="rule-prefetch" type="checkbox">Tìm trước nguồn phim hoặc tập tiếp theo</label>
+    <p>Khi mở chi tiết, tìm trước nguồn phim lẻ hoặc một tập chưa xem tiếp theo. Có thể tốn lượt tra cứu dù bạn chưa bấm xem. Không tải video.</p>
     <label><input id="rule-dedupe" type="checkbox">Gộp nguồn trùng</label>
     <label><input id="rule-label" type="checkbox">Hiển thị tên add-on trước tên nguồn</label>
     <button type="button" data-save-streams>Lưu thay đổi</button>
@@ -75,19 +75,23 @@ export const hubPanels = `
 <section data-panel="live" hidden>
   <h2>Thể thao</h2>
   <p id="live-status">Mở profile chủ server để xem trạng thái.</p>
+  <p>Live theo nguồn hiển thị sự kiện do add-on công bố. HLS được kiểm tra khi chọn xem nếu máy chủ được phép truy cập CDN.</p>
   ${connection('sports','Sports Streams')}
+  ${connection('stremverse','StremVerse')}
+  ${connection('formulio','Formulio')}
   <div id="sports-controls" hidden>
     <div class="actions"><select id="sport-group" aria-label="Bộ môn"><option value="">Tất cả</option><option>F1</option><option>Bóng đá</option><option>Khác</option></select>
     <button type="button" id="check-sports">Kiểm tra nguồn</button></div>
     <p role="status" id="sports-report"></p>
     <div class="sports-grid">
-      <div><h3><span class="on-air"></span>Đang trực tiếp</h3><div id="live-events"></div></div>
+      <div><h3><span class="on-air"></span>Live theo nguồn</h3><div id="live-events"></div></div>
       <div><h3>Xem lại</h3><div id="replay-events"></div></div>
     </div>
   </div>
-  <details><summary>Kết nối Sports Streams</summary>
-    <p>Lấy manifest riêng tại <a href="https://sports.highfly.to/configure" target="_blank" rel="noreferrer">Sports Streams</a>. Bật Live Now, Today và Recaps nếu gói hỗ trợ. Dán link cài đặt vào ô trên và lưu. Cài lại Personal Hub sau lần kết nối đầu tiên. Mỗi CDN HLS ngoài host ban đầu cần có trong SPORTS_HLS_ORIGINS.</p>
-    <p>Chỉ sự kiện được gắn nhãn đang diễn ra, có playlist HLS tiến lên và phân đoạn phản hồi mới được đưa vào hàng trực tiếp. Kênh phát liên tục, lịch chờ, tín hiệu chưa xác minh và phát lại được tách riêng.</p>
+  <details><summary>Kết nối nguồn thể thao</summary>
+    <p>Đã liên kết Studio hoặc AIOStreams thì các catalog thể thao được bật ở đó sẽ tự xuất hiện. Bạn cũng có thể lưu từng liên kết riêng bên trên, sau đó cài lại Personal Feed trong Stremio.</p>
+    <p><a href="https://sports.highfly.to/configure" target="_blank" rel="noreferrer">Sports Streams</a> cần manifest cá nhân đã bật Live Now và Recaps nếu gói hỗ trợ.</p>
+    <p><a href="https://stremverse1.alwaysdata.net/" target="_blank" rel="noreferrer">StremVerse</a> hỗ trợ liên kết cá nhân hoặc https://stremverse1.alwaysdata.net/manifest.json. Với <a href="https://formulio.hayd.uk/" target="_blank" rel="noreferrer">Formulio</a> hãy dùng manifest đã cấu hình Real-Debrid để xem lại F1.</p>
   </details>
 </section>`;
 
@@ -144,7 +148,7 @@ async function loadHub(sportsOnly=false) {
   const fresh = await api('/api/hub');
   hub = sportsOnly && hub?.owner ? {...hub,connections:fresh.connections,sports:fresh.sports} : fresh;
   if (!hub.owner) return;
-  for (const kind of ['sports','aio']) {
+  for (const kind of ['sports','stremverse','formulio','aio']) {
     $('connect-'+kind).hidden=kind==='aio' && !hub.configureUrl;
     $('clear-'+kind).hidden=!hub.connections.includes(kind);
   }
@@ -156,7 +160,7 @@ async function loadHub(sportsOnly=false) {
     $('connect-aio').querySelector('label').textContent='Manifest Studio trên máy chủ này';
   } else if (hub.configureUrl) showEngine(hub.configureUrl);
   $('engine-status').textContent=hub.providers.length ? hub.providers.length+' nguồn đã khai báo' : 'Thêm manifest trong cấu hình máy chủ để bắt đầu.';
-  $('live-status').textContent=hub.channelCount+' kênh truyền hình · '+(hub.sports?'Đã kết nối cấu hình Sports Streams':'Chưa kết nối Sports Streams');
+  $('live-status').textContent=hub.channelCount+' kênh truyền hình · '+(hub.sports?hub.sports.sources.map(s=>s.name).join(' · '):'Chưa kết nối nguồn thể thao');
   $('sports-controls').hidden=!hub.sports;
   if (sportsOnly) return;
   $('provider-settings').hidden=$('rule-settings').hidden=!hub.providers.length;
@@ -187,7 +191,7 @@ for (const button of document.querySelectorAll('[data-connect],[data-clear]')) b
     $('message-'+kind).textContent=manifest?'Đã lưu đường dẫn. Cài lại Personal Hub nếu danh sách chức năng thay đổi.':'Đã gỡ liên kết.';
     sportsResult=null;
     for (const id of ['sports-report','replay-events','live-events']) $(id).replaceChildren();
-    await loadHub(kind==='sports');
+    await loadHub(kind!=='aio');
   } catch(error) { $('message-'+kind).textContent=error.message; }
   finally {button.disabled=false;}
 };
@@ -228,7 +232,7 @@ function renderSports() {
       if (group && !event.description.endsWith(' · '+group)) continue;
       const link=document.createElement('a');
       link.href='stremio:///detail/tv/'+event.id;
-      link.textContent=event.name;
+      link.textContent=event.name+' · '+event.description.split(' · ')[1];
       box.append(link);
     }
     if (!box.childElementCount) box.textContent='Chưa có sự kiện phù hợp.';
@@ -237,15 +241,14 @@ function renderSports() {
 $('sport-group').onchange=renderSports;
 $('check-sports').onclick=async()=>{
   $('check-sports').disabled=true;
-  $('sports-report').textContent='Đang đối chiếu lịch và kiểm tra luồng phát…';
+  $('sports-report').textContent='Đang tải các danh mục thể thao…';
   try {
     sportsResult=await api('/api/hub/sports');
     const data=sportsResult;
-    const messages=[data.verified+' / '+data.candidates+' sự kiện xác minh được luồng trực tiếp.'];
-    if (data.failed) messages.push('Không tải được lịch trực tiếp.');
-    if (data.setupRequired) messages.push('Kiểm tra quyền truy cập và cập nhật manifest Sports Streams.');
+    const messages=data.sources.map(s=>s.name+' · '+s.candidates+' live · '+s.replays+' xem lại'+(s.setupRequired?' · Cần kiểm tra cấu hình':'')+(s.failed||s.replayFailed?' · Lỗi tải danh mục':''));
+    if (data.refreshing) messages.push('Đang tải thêm, hãy kiểm tra lại sau vài giây.');
     if (data.blockedOrigin) messages.push('Kiểm tra CDN trước khi thêm vào SPORTS_HLS_ORIGINS. '+data.blockedHosts.join(', '));
-    if (!data.replayCatalog) messages.push('Chưa tìm thấy Recaps trong manifest.');
+    if (!data.replayCatalog) messages.push('Chưa thấy catalog xem lại.');
     $('sports-report').textContent=messages.join(' ');
     renderSports();
   } catch(error) {

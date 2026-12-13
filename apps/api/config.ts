@@ -6,6 +6,7 @@ export interface Config {
   sources?: Source[];
   sportsManifest?: string;
   sportsOrigins?: string[];
+  sportsSources?: string[];
   port: number;
   host: string;
   publicBaseUrl: string;
@@ -40,7 +41,14 @@ export function loadConfig(env = process.env): Config {
   if (!['persistent', 'ephemeral'].includes(storageMode)) throw new Error('Invalid STORAGE_MODE');
   const streamTimeoutMs = Number(env.STREAM_TIMEOUT_MS || 12000);
   if (!Number.isInteger(streamTimeoutMs) || streamTimeoutMs < 1000 || streamTimeoutMs > 30000) throw new Error('Invalid STREAM_TIMEOUT_MS');
+  const sportsSources:unknown=JSON.parse(env.SPORTS_SOURCES_JSON || '[]');
+  if (!Array.isArray(sportsSources) || sportsSources.length>5 || !sportsSources.every(value=>{
+    if (typeof value!=='string' || value.length>8192) return false;
+    const source=httpUrl(value);
+    return source.pathname.endsWith('/manifest.json') && !source.search;
+  })) throw Error('Invalid SPORTS_SOURCES_JSON');
   return {
+    sportsSources,
     homeWarm: env.HOME_WARM !== 'false',
     hubProfileId: env.HUB_PROFILE_ID?.trim() || undefined,
     sources: parseSources(env.STREAM_SOURCES_JSON,streamTimeoutMs),
