@@ -117,9 +117,9 @@ export class AIOStreams {
   public async streamProviders(type: string, id: string) {
     await this.prepare('stream');
     const { userData: user, addons } = this.ctx;
-    // Instant mode is explicitly selected. Run eligible providers independently
+    // For fast merged and companion requests. Run eligible providers independently
     // without speculative playback, paid prefetch or cross-provider wait rules.
-    // Normal installs still honour conditional groups and preloading.
+    // Complete requests still honour conditional groups and preloading.
     if (!addons.length) return [this.discover()];
 
     return addons.map(async addon => {
@@ -158,7 +158,7 @@ export class AIOStreams {
 
   // Start the subtitle deadline before manifest discovery. A slow stream-only
   // addon with unknown resource types cannot delay an available native track.
-  public async progressiveSubtitles(type: string, id: string, extras?: string, complete=false) {
+  public async progressiveSubtitles(type: string, id: string, extras?: string, complete=false, onReady?: Parameters<typeof _getSubtitles>[6]) {
     await this.prepare('subtitles');
     return _getSubtitles(this.ctx, type, id, extras, async addon => {
       const ctx: AIOStreamsContext = {
@@ -170,7 +170,7 @@ export class AIOStreams {
       if (ctx.addonInitialisationErrors.length) throw Error('Provider unavailable');
       buildResources(ctx);
       return getAddonsForResource(ctx, 'subtitles', type, id).length > 0;
-    },complete);
+    },complete,onReady);
   }
 
   public async getSubtitles(type: string, id: string, extras?: string) {

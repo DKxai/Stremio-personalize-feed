@@ -243,47 +243,37 @@ export function getCatalogExtras(
   return catalog?.extra;
 }
 
-/**
- * Applies poster modifications to catalog items.
- */
+// Resolve posters on the response copy, never in the shared Home cache.
+export async function catalogPosters(
+  user: AIOStreamsContext['userData'],
+  items: MetaPreview[],
+  type: string,
+  enabled = true
+): Promise<MetaPreview[]> {
+  const api = enabled ? createPosterService(user) : null;
+  if (!api) return items;
+  return Promise.all(items.map(async (item) => {
+    if (item.poster && api.isPosterFromThisService(item.poster)) return item;
+    try {
+      const id = (item as any).imdb_id || item.id;
+      const poster = user.usePosterRedirectApi && item.poster
+        ? api.buildRedirectUrl(id, type, item.poster)
+        : await api.getPosterUrl(type, id, false);
+      return poster ? { ...item, poster } : item;
+    } catch {
+      return item;
+    }
+  }));
+}
+
 export async function applyPosterModifications(
   ctx: AIOStreamsContext,
   items: MetaPreview[],
   type: string,
   applyPosterService: boolean = true
 ): Promise<MetaPreview[]> {
-  const posterApi = applyPosterService
-    ? createPosterService(ctx.userData)
-    : null;
-
-  return Promise.all(
-    items.map(async (item) => {
-      if (posterApi && item.poster) {
-        let posterUrl = item.poster;
-        if (posterApi.isPosterFromThisService(posterUrl)) {
-          // already a poster from this service, do nothing
-        } else if (ctx.userData.usePosterRedirectApi) {
-          const itemId = (item as any).imdb_id || item.id;
-          posterUrl = posterApi.buildRedirectUrl(itemId, type, item.poster);
-        } else {
-          const servicePosterUrl = await posterApi.getPosterUrl(
-            type,
-            (item as any).imdb_id || item.id,
-            false
-          );
-          if (servicePosterUrl) {
-            posterUrl = servicePosterUrl;
-          }
-        }
-        item.poster = posterUrl;
-      }
-
-      if (item.links) {
-        item.links = convertDiscoverDeepLinks(ctx, item.links);
-      }
-      return item;
-    })
-  );
+  const rows = await catalogPosters(ctx.userData, items, type, applyPosterService);
+  return rows.map(item => item.links ? { ...item, links: convertDiscoverDeepLinks(ctx, item.links) } : item);
 }
 
 /**
@@ -337,7 +327,7 @@ export async function applyCatalogModifications(
     catalog = catalog.reverse();
   }
 
-  const applyPosterService = modification?.usePosterService === true;
+  const applyPosterService = modification?.usePosterService ?? (ctx.userData.posterService === 'rpdb' && ['movie', 'series'].includes(type));
   catalog = await applyPosterModifications(
     ctx,
     catalog,

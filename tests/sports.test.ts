@@ -160,3 +160,58 @@ test('Studio merges live events across add-ons and resolves only on play, includ
   assert.throws(()=>parseSportsSources(JSON.stringify([{...sources[0],includeGroups:['invalid']}])));
 
 });
+
+test('Studio live checks actual links, tries multiple child IDs and reuses the verified result when tapped',async()=>{
+  let nowMs=now, calls=0;
+  const fetcher:typeof fetch=async input=>{
+    const {pathname}=new URL(String(input));
+    if(pathname.endsWith('manifest.json'))return Response.json({catalogs:[{type:'tv',id:'tennis_live',name:'Live events'}]});
+    if(pathname.includes('/catalog/'))return Response.json({metas:[
+      {id:'tn:1',name:'ATP · Jan Kumstat vs Darwin Blanch'},
+      {id:'tn:2',name:'ATP · Match without streams'},
+    ]});
+    if(pathname.endsWith('/meta/tv/tn%3A1.json'))return Response.json({meta:{videos:[{id:'empty'},{id:'court:2'}]}});
+    if(pathname.includes('/meta/'))return Response.json({meta:{}});
+    if(pathname.endsWith('/stream/tv/court%3A2.json')){
+      calls++;
+      return Response.json({streams:[{url:'https://media.example/court.m3u8',behaviorHints:{proxyHeaders:{request:{Referer:'https://media.example/'}}}}]});
+    }
+    if(pathname.includes('/stream/'))return Response.json({streams:[{externalUrl:'https://addon.example/configure'},{url:'https://127.0.0.1/invalid'}]});
+    throw Error('Unexpected request');
+  };
+  const pool=new SportsPool(manifest,[],[],fetcher,()=>nowMs,undefined,true);
+  const candidates=await pool.events(false);
+  const [rows]=await Promise.all([pool.available(candidates),pool.available(candidates)]);
+  assert.equal(rows.length,1);
+  assert.equal(pool.stats().verified,1);
+  assert.equal(pool.preview(rows[0]!).streamCount,1);
+  nowMs+=28000;
+  const [track]=await pool.play(rows[0]!.id);
+  assert.equal(track?.url,'https://media.example/court.m3u8');
+  assert.ok(track?.behaviorHints);
+  assert.equal(calls,1);
+});
+
+test('public replay loads optional Motorsport even if All is empty, preserves ninth link and identifies the Grand Prix',async()=>{
+  const {webSports}=await import('../apps/api/services/sports-web.js');
+  const state={revision:0,rows:[],primaryEnabled:false,publicReplays:true,origins:[]};
+  const {sources}=webSports(state);
+  assert.equal(sources.length,1);
+  assert.equal(webSports({...state,publicReplays:false}).sources.length,0);
+  const fetcher:typeof fetch=async input=>{
+    const url=new URL(String(input));
+    if(url.pathname.endsWith('manifest.json'))return Response.json({catalogs:[{id:'stremverse_replays',type:'tv',name:'Replay',extra:[{name:'genre',options:['All','Motorsport']}]}]});
+    if(url.pathname.includes('genre=Motorsport'))return Response.json({metas:[{id:'replay_f1_abc=',name:'Abu Dhabi Grand Prix',releaseInfo:'2026-12-06'}]});
+    if(url.pathname.includes('/catalog/'))return Response.json({metas:[]});
+    if(url.pathname.endsWith('replay_f1_abc%3D.json'))return Response.json({streams:Array.from({length:9},(_,i)=>({url:'https://media.example/'+i,title:i===8?'Race':'Practice '+i}))});
+    throw Error('Unexpected request');
+  };
+  const pool=new SportsPool(undefined,[],sources,fetcher,()=>now,undefined,true);
+  const [first]=await pool.events(true);
+  assert.equal(first?.group,'F1');
+  assert.equal(pool.preview(first!).name,'F1 · 2026 · Abu Dhabi Grand Prix');
+  const streams=await pool.play(first!.id);
+  assert.equal(streams.length,9);
+  assert.equal(streams[0]?.title,'Race');
+  assert.deepEqual(await pool.events(false),[]);
+});

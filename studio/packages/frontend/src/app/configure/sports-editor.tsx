@@ -79,6 +79,7 @@ type Row = {
   includeGroups?: string[];
 };
 type Settings = {
+  publicReplays?: boolean;
   revision: number;
   rows: Row[];
   primaryEnabled: boolean;
@@ -608,8 +609,17 @@ export function SportsEditor({ onSaved }: { onSaved: () => void }) {
           })}
           <details className="text-sm">
             <summary className="cursor-pointer py-2">
-              Sports Streams · bật/tắt
+              Nguồn tích hợp · Live và Replay
             </summary>
+            <label className="mb-3 flex gap-2">
+              <input
+                type="checkbox"
+                checked={data.publicReplays !== false}
+                onChange={(e) => patch({ publicReplays: e.target.checked })}
+              />
+              StremVerse Replay · F1 và các môn khác. Chỉ gửi yêu cầu lấy danh
+              sách và nguồn phát công khai.
+            </label>
             <label className="mb-3 flex gap-2">
               <input
                 type="checkbox"

@@ -52,6 +52,7 @@ import { useSave } from '@/context/save';
 import { useSession } from '@/context/session';
 import { useStatus } from '@/context/status';
 import { useUserData } from '@/context/userData';
+import { LiveSources } from './live-sources';
 import {
   PAGE_GROUPS,
   PAGES,
@@ -148,13 +149,13 @@ function PageList({
   changed,
   personal,
 }: {
-  personal: (view:string)=>void;
+  personal: (view: string) => void;
   current: PageId | null;
   variant: 'sidebar' | 'rows';
   changed: ReadonlySet<PageId>;
 }) {
   const { pages, setPage } = useMenu();
-  const {status}=useStatus();
+  const { status } = useStatus();
   const groups = PAGE_GROUPS.map((group) => ({
     label: group.label,
     items: group.pages
@@ -168,14 +169,30 @@ function PageList({
   }));
   return (
     <NavList
-      groups={[...groups, {label:'Personal Hub · '+(status?.commit?.slice(0,7) || 'Studio'), items:[
-        {id:'personal-catalogs',title:'Catalog cá nhân trong Studio',icon:BiCollection},
-        {id:'feed',title:'Dành cho bạn',icon:BiHeart},
-        {id:'sports',title:'Live & Replay',icon:BiTv},
-        {id:'monitor',title:'Performance',icon:BiBarChartAlt2},
-      ]}]}
+      groups={[
+        ...groups,
+        {
+          label: 'Personal Hub · ' + (status?.commit?.slice(0, 7) || 'Studio'),
+          items: [
+            {
+              id: 'personal-catalogs',
+              title: 'Catalog cá nhân trong Studio',
+              icon: BiCollection,
+            },
+            { id: 'feed', title: 'Dành cho bạn', icon: BiHeart },
+            { id: 'sports', title: 'Live & Replay', icon: BiTv },
+            { id: 'monitor', title: 'Performance', icon: BiBarChartAlt2 },
+          ],
+        },
+      ]}
       current={current}
-      onOpen={(page) => page==='personal-catalogs'?setPage('catalogs'):['feed','sports','monitor'].includes(page) ? personal(page) : setPage(page as PageId)}
+      onOpen={(page) =>
+        page === 'personal-catalogs'
+          ? setPage('catalogs')
+          : ['feed', 'sports', 'monitor'].includes(page)
+            ? personal(page)
+            : setPage(page as PageId)
+      }
       variant={variant}
     />
   );
@@ -211,13 +228,19 @@ function Footer({
 }) {
   const navigate = useNavigate();
   const { isSignedIn, toggleSession } = useConfigAuth();
-  const {status}=useStatus();
-  const revision=status?.commit || '';
-  const source='https://github.com/DKxai/Stremio-personalize-feed/tree/'+(/^[0-9a-f]{7,40}$/.test(revision)?revision:'feat/standalone-hub');
+  const { status } = useStatus();
+  const revision = status?.commit || '';
+  const source =
+    'https://github.com/DKxai/Stremio-personalize-feed/tree/' +
+    (/^[0-9a-f]{7,40}$/.test(revision) ? revision : 'feat/standalone-hub');
   return (
     <SidebarFooter
       items={[
-        { label: 'Source · AGPL-3.0', icon: BiCollection, onClick: () => window.open(source, '_blank','noreferrer') },
+        {
+          label: 'Source · AGPL-3.0',
+          icon: BiCollection,
+          onClick: () => window.open(source, '_blank', 'noreferrer'),
+        },
         {
           label: 'Dashboard',
           icon: BiGridAlt,
@@ -282,6 +305,46 @@ function SignInButton({ compact }: { compact: boolean }) {
 }
 
 export function ConfigureLayout() {
+  // The external Stremio action carries the media ID only. Credentials stay in Studio.
+  const { uuid, encryptedPassword } = useUserData();
+  const [target, setTarget] = React.useState(() =>
+    /^(movie|series|anime)\/([a-z0-9_-]+(?::[a-z0-9_-]+){0,3})$/i.exec(
+      new URLSearchParams(location.search).get('watch') || ''
+    )
+  );
+  const root =
+    uuid && encryptedPassword
+      ? /^[0-9a-f-]{36}$/i.test(uuid)
+        ? '/stremio/' + uuid + '/' + encryptedPassword
+        : '/stremio/u/' + encodeURIComponent(uuid)
+      : '';
+  const close = () => {
+    const url = new URL(location.href);
+    url.searchParams.delete('watch');
+    history.replaceState(history.state, '', url);
+    setTarget(null);
+  };
+  return (
+    <>
+      <StudioContent />
+      {target && root && (
+        <LiveSources
+          item={{
+            id: target[2].split(':')[0],
+            type: target[1],
+            name: target[2],
+          }}
+          directVideo={target[2]}
+          token=""
+          root={root}
+          close={close}
+        />
+      )}
+    </>
+  );
+}
+
+function StudioContent() {
   const { page, pageTab, listed, showPages, back, fadeIn } = useMenu();
   const { uuid, unsaved } = useUserData();
   const { open: openSearch } = useCommandPalette();
@@ -291,7 +354,7 @@ export function ConfigureLayout() {
   const wide = useMediaQuery(WIDE_LAYOUT);
   const phone = useMediaQuery(PHONE_LAYOUT);
   const changed = useChangedPages();
-  const [view,personal] = React.useState('');
+  const [view, personal] = React.useState('');
   const info = PAGES[page];
   const body = React.useRef<HTMLDivElement>(null);
   const toc = useToc(body, `${page}:${pageTab}:${listed}`);
@@ -312,7 +375,7 @@ export function ConfigureLayout() {
     <DonateButton onClick={donation.open} className={cn(phone && '-mr-2')} />
   );
 
-  if (view) return <PersonalFeed view={view} back={()=>personal('')} />;
+  if (view) return <PersonalFeed view={view} back={() => personal('')} />;
   if (phone && listed) {
     return (
       <PhoneMenu
@@ -323,7 +386,12 @@ export function ConfigureLayout() {
       >
         {search}
         <DraftRestoreBanner />
-        <PageList personal={personal} current={null} variant="rows" changed={changed} />
+        <PageList
+          personal={personal}
+          current={null}
+          variant="rows"
+          changed={changed}
+        />
         <Footer onDonate={donation.open} donate={false} />
         <DonationModal open={donation.isOpen} onOpenChange={donation.toggle} />
       </PhoneMenu>
@@ -347,7 +415,12 @@ export function ConfigureLayout() {
           search={{ label: 'Search settings', onOpen: openSearch }}
           footer={<Footer onDonate={donation.open} />}
         >
-          <PageList personal={personal} current={page} variant="sidebar" changed={changed} />
+          <PageList
+            personal={personal}
+            current={page}
+            variant="sidebar"
+            changed={changed}
+          />
         </ShellSidebar>
       )}
       <main className="flex min-w-0 flex-1 flex-col">
@@ -395,10 +468,20 @@ export function ConfigureLayout() {
               className="space-y-6"
               {...(fadeIn ? {} : { initial: false })}
             >
-              {page==='home' && <div className="flex flex-wrap gap-2">
-                <Button rounded onClick={()=>personal('feed')}>Dành cho bạn</Button>
-                <Button rounded intent="gray-outline" onClick={()=>personal('sports')}>Live &amp; Replay</Button>
-              </div>}
+              {page === 'home' && (
+                <div className="flex flex-wrap gap-2">
+                  <Button rounded onClick={() => personal('feed')}>
+                    Dành cho bạn
+                  </Button>
+                  <Button
+                    rounded
+                    intent="gray-outline"
+                    onClick={() => personal('sports')}
+                  >
+                    Live &amp; Replay
+                  </Button>
+                </div>
+              )}
               <PageBody page={page} />
             </PageWrapper>
           </div>

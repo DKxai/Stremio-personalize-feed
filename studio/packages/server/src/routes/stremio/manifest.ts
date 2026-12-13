@@ -103,36 +103,38 @@ router.get(
           (r) => (typeof r === 'string' ? r : r.name) !== 'catalog'
         );
         base.resources.unshift('catalog');
+        // Clients may only consult the first resource with a given name.
+        // Keep existing movie providers reachable and route pf-tv- through the owner binding.
+        for (const name of ['stream', 'meta'] as const) {
+          const types = new Set<string>(
+            name === 'meta' ? ['tv', 'movie', 'series'] : ['tv']
+          );
+          const prefixes = new Set<string>(
+            name === 'meta' ? ['pf-tv-', 'tt'] : ['pf-tv-']
+          );
+          let unrestricted = false;
+          base.resources = base.resources.filter((r) => {
+            if ((typeof r === 'string' ? r : r.name) !== name) return true;
+            for (const type of typeof r === 'string' ? base.types : r.types)
+              types.add(type);
+            if (typeof r === 'string' || !r.idPrefixes?.length)
+              unrestricted = true;
+            else for (const prefix of r.idPrefixes) prefixes.add(prefix);
+            return false;
+          });
+          base.resources.push({
+            name,
+            types: [...types],
+            ...(!unrestricted ? { idPrefixes: [...prefixes] } : {}),
+          });
+        }
         for (const resource of personal.resources) {
-          // The feed advertises an optional movie bridge. Ignore it to avoid
-          // registering a second movie playback path or a recursive lookup.
-          if (typeof resource !== 'string' && resource.name === 'stream') {
-            base.resources.push({
-              name: 'stream',
-              types: ['tv'],
-              idPrefixes: ['pf-tv-'],
-            });
-          } else if (typeof resource !== 'string' && resource.name === 'meta') {
-            base.resources.push({
-              name: 'meta',
-              types: ['tv'],
-              idPrefixes: ['pf-tv-'],
-            });
-            for (const type of ['movie', 'series']) {
-              if (
-                !base.resources.some((r) =>
-                  typeof r === 'string'
-                    ? r === 'meta'
-                    : r.name === 'meta' && r.types.includes(type)
-                )
-              )
-                base.resources.push({
-                  name: 'meta',
-                  types: [type],
-                  idPrefixes: ['tt'],
-                });
-            }
-          } else if (resource !== 'catalog') base.resources.push(resource);
+          if (
+            !['catalog', 'meta', 'stream'].includes(
+              typeof resource === 'string' ? resource : resource.name
+            )
+          )
+            base.resources.push(resource);
         }
       }
       res

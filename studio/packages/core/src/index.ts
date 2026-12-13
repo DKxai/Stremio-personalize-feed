@@ -117,3 +117,5 @@ export type {
   RunPlayChainConfig,
   RunPlayChainResult,
 } from './main/failover.js';
+
+export { catalogPosters } from './main/catalog.js';

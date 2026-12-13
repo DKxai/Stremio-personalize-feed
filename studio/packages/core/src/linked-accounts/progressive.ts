@@ -50,13 +50,23 @@ export function batchManifest(
   if (batch === 'now' || batch === 'uhd')
     return { ...base, name: base.name + ' · Nhanh' };
   const subtitles = Object.hasOwn(subBatches, batch);
-  const resources = base.resources.filter((r) =>
-    subtitles
-      ? (typeof r === 'string' ? r : r.name) === 'subtitles'
-      : typeof r === 'string'
-        ? r === 'stream'
-        : r.name === 'stream' && !r.idPrefixes?.includes('pf-tv-')
-  );
+  const resources = base.resources
+    .filter((r) =>
+      subtitles
+        ? (typeof r === 'string' ? r : r.name) === 'subtitles'
+        : typeof r === 'string'
+          ? r === 'stream'
+          : r.name === 'stream' && r.types.some((t) => t !== 'tv')
+    )
+    .map((r) =>
+      typeof r === 'string' || r.name !== 'stream'
+        ? r
+        : {
+            ...r,
+            types: r.types.filter((t) => t !== 'tv'),
+            idPrefixes: r.idPrefixes?.filter((p) => p !== 'pf-tv-'),
+          }
+    );
   const types = [
     ...new Set(
       resources.flatMap((r) => (typeof r === 'string' ? base.types : r.types))

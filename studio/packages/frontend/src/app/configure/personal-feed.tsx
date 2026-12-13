@@ -229,6 +229,22 @@ export function PersonalFeed({
     type +
     '/pf-' +
     (query ? 'search/search=' + encodeURIComponent(query) : row);
+  const catalogPage = async (url: string, signal?: AbortSignal) => {
+    if (liveRoot) {
+      try {
+        const res = await fetch(liveRoot + url.slice(token.length + 1), {
+          signal,
+          cache: 'no-store',
+          redirect: 'error',
+        });
+        if (res.ok && res.headers.get('x-studio-catalog') === 'personal')
+          return (await res.json()) as { metas: Film[] };
+      } catch (e) {
+        if (signal?.aborted) throw e;
+      }
+    }
+    return api<{ metas: Film[] }>(token, url, 'GET', undefined, signal);
+  };
   const pageSize = !query && ['saved', 'watched'].includes(row) ? 100 : 30;
   useEffect(() => {
     if (!token) return;
@@ -243,15 +259,18 @@ export function PersonalFeed({
         api<T>(token, url, 'GET', undefined, ac.signal);
       if (view === 'feed') {
         const pages = firstPages.current;
-        const cached = pages.get(path);
+        const cached = pages.get(liveRoot + '|' + path);
         const data =
           cached && cached.until > Date.now()
             ? { metas: cached.films }
-            : await read<{ metas: Film[] }>(path + '.json');
+            : await catalogPage(path + '.json', ac.signal);
         if (!ac.signal.aborted) {
           if (!query && data.metas.length && cached?.films !== data.metas) {
             if (pages.size >= 8) pages.delete(pages.keys().next().value!);
-            pages.set(path, { until: Date.now() + 30000, films: data.metas });
+            pages.set(liveRoot + '|' + path, {
+              until: Date.now() + 30000,
+              films: data.metas,
+            });
           }
           offset.current = data.metas.length;
           setFilms(data.metas);
@@ -280,7 +299,7 @@ export function PersonalFeed({
       generation.current++;
       ac.abort();
     };
-  }, [token, path, view, revision, connected, query, pageSize]);
+  }, [token, path, view, revision, connected, query, pageSize, liveRoot]);
   async function perform(action: () => Promise<void>) {
     if (busy) return;
     setBusy(true);
@@ -335,8 +354,7 @@ export function PersonalFeed({
   const next = () =>
     perform(async () => {
       const current = generation.current;
-      const data = await api<{ metas: Film[] }>(
-        token,
+      const data = await catalogPage(
         path + (query ? '&' : '/') + 'skip=' + offset.current + '.json'
       );
       if (generation.current !== current) return;
@@ -771,7 +789,13 @@ export function PersonalFeed({
                     )}
                   >
                     {source.name} ·{' '}
-                    {source.failed ? 'Lỗi Live' : source.candidates + ' live'} ·{' '}
+                    {source.failed
+                      ? 'Lỗi Live'
+                      : source.verified +
+                        ' / ' +
+                        source.candidates +
+                        ' trận có nguồn'}{' '}
+                    ·{' '}
                     {source.replayFailed
                       ? 'Lỗi Replay'
                       : source.replayCount + ' replay'}
@@ -813,6 +837,9 @@ export function PersonalFeed({
                         {i.name}
                         <span className="block text-xs text-gray-400">
                           {i.providers?.join(' · ') || 'Kênh riêng'}
+                          {i.streamCount
+                            ? ' · ' + i.streamCount + ' nguồn phát'
+                            : ''}
                         </span>
                       </a>
                     ))}

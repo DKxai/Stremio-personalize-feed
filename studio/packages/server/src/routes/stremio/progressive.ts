@@ -105,12 +105,10 @@ export async function collect(
   id: string,
   provideStreamData: boolean,
   publish: (b: Batch, result: AIOStreamResponse) => void,
-  preview?: (rows: LiveRow[]) => void
+  preview?: (rows: LiveRow[], result: AIOStreamResponse) => void
 ) {
   const base = new AIOStreams(user);
-  const autoplay = preview
-    ? true
-    : base.shouldStopAutoPlay(type, id).catch(() => true);
+  const autoplay = base.shouldStopAutoPlay(type, id).catch(() => true);
   const transformer = new StremioTransformer(user);
   const providers = await base.streamProviders(type, id);
   const used = new Set<Batch>();
@@ -167,9 +165,9 @@ export async function collect(
             if (preview) {
               // The Studio client can replace the list as better releases arrive.
               const ranked = await engine.rankStreams([...candidates.values()]);
-              const best = (await base.limitStreams(ranked))
-                .filter((s) => !['info', 'statistic', 'error'].includes(s.type))
-                .slice(0, 80);
+              const best = (await base.limitStreams(ranked)).filter(
+                (s) => !['info', 'statistic', 'error'].includes(s.type)
+              );
               if (best.length) {
                 const result = await transformer.transformStreams(
                   {
@@ -178,11 +176,11 @@ export async function collect(
                     errors: [],
                   },
                   engine.getStreamContext()!.toFormatterContext(best),
-                  { provideStreamData: false, disableAutoplay: true }
+                  { provideStreamData: false, disableAutoplay: await autoplay }
                 );
                 if (!result.streams.length) return;
                 preview(
-                  result.streams.map((stream, i) => ({
+                  result.streams.slice(0, 80).map((stream, i) => ({
                     title: stream.name || 'Nguồn phát',
                     detail:
                       stream.description ||
@@ -194,7 +192,8 @@ export async function collect(
                       !stream.behaviorHints?.proxyHeaders
                         ? stream.url
                         : undefined,
-                  }))
+                  })),
+                  result
                 );
                 published = true;
               }

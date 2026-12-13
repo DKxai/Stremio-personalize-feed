@@ -130,6 +130,8 @@ export abstract class BasePosterService {
     id: string,
     checkExists: boolean = true
   ): Promise<string | null> {
+    // Catalog paths build deterministic URLs and never require a HEAD or a cache lookup.
+    if (!checkExists) return this.resolvePosterUrl(type, id);
     const cacheKey = this.getCacheKey(type, id);
     const cached = await this.posterCheckCache.get(cacheKey);
     if (cached !== undefined) {
@@ -138,9 +140,6 @@ export abstract class BasePosterService {
 
     const posterUrl = await this.resolvePosterUrl(type, id);
     if (!posterUrl) return null;
-    if (!checkExists) {
-      return posterUrl;
-    }
 
     try {
       const response = await makeRequest(posterUrl, {

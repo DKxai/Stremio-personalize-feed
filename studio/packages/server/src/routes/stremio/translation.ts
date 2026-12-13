@@ -67,6 +67,10 @@ function allowed(raw: string) {
   );
 }
 
+export function canTranslate(s:SubtitleResponse['subtitles'][number]) {
+  return subtitleLanguage(s.lang) !== 'vietnamese' && allowed(s.url);
+}
+
 // Issuing a track is local and free. Only the player's subsequent SRT request
 // can trigger a translation. A ticket never contains credentials or a source URL.
 export function offerTranslation(
@@ -82,7 +86,7 @@ export function offerTranslation(
   const urls = [
     ...new Set(
       response.subtitles
-        .filter((s) => language(s) !== 'vietnamese' && allowed(s.url))
+        .filter(canTranslate)
         .sort(
           (a, b) =>
             Number(language(b) === 'english') -

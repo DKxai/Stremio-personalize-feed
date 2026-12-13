@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { Request, Response, NextFunction } from 'express';
 import {
   createLogger,
+  catalogPosters,
   APIError,
   constants,
   decryptString,
@@ -211,7 +212,15 @@ export const userDataMiddleware = async (
           /^\/catalog\/(movie|series|tv)\/pf-[a-z0-9-]+(?:\/[^/]+)?\.json$/.test(req.path) &&
           req.app.locals.hasPersonal?.(uuid)) {
         const result = await req.app.locals.personalResource(req.path);
-        res.set('Cache-Control', 'private, no-store').status(result.status).json(result.body);
+        const [, , type, row] = req.path.split('/');
+        let body = result.body;
+        if (result.status === 200 && (type === 'movie' || type === 'series') && Array.isArray(body?.metas)) {
+          const id = row.replace(/\.json$/, '');
+          const enabled = userData.catalogModifications?.find(m => m.type === type &&
+            (m.id === id || m.id === id.replace(/^pf-movie-/, 'pf-')))?.usePosterService !== false;
+          body = { ...body, metas: await catalogPosters(userData, body.metas, type, enabled) };
+        }
+        res.set({'Cache-Control': 'private, no-store', 'X-Studio-Catalog': 'personal'}).status(result.status).json(body);
         return;
       }
 

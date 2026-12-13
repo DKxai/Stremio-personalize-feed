@@ -282,7 +282,7 @@ export class LiveLibrary implements LibrarySource {
     const usesPlatforms = catalog === 'trending' || catalog === 'recent' || catalog.startsWith('new');
     const usesGenres = ['recommended', 'because', 'genres', 'top', 'gems'].includes(catalog) && !filters.genre;
     const key = SNAPSHOT_PREFIX + JSON.stringify([
-      type, pool, round, prefs.region, ...(catalog==='cinema'?[dateOnly(vietnamDate(this.now()))]:[]), usesPlatforms ? [...prefs.platforms].sort() : [],
+      type, pool, round, prefs.region, ...(pool==='gems'?['gems-v2']:[]), ...(catalog==='cinema'?[dateOnly(vietnamDate(this.now()))]:[]), usesPlatforms ? [...prefs.platforms].sort() : [],
       usesGenres ? [...profile.genres].sort() : [], filters.genre,
       usesOrigins ? origins : [], usesLanguages ? [...prefs.preferredLanguages].sort() : [],
       ...(sliceOffset===undefined?[]:['slice',sliceOffset]),
@@ -386,6 +386,9 @@ export class LiveLibrary implements LibrarySource {
       common.with_genres = (catalog.startsWith('anime') || catalog === 'donghua') && genre !== 16 ? `16,${genre}` : genre!;
     }
     if (catalog === 'gems') {
+      // Discovery used to fetch the most popular titles first, then reject them as too popular.
+      common.sort_by = 'vote_average.desc';
+      common['vote_count.lte'] = 1500;
       common['vote_count.gte'] = 20;
       common['vote_average.gte'] = 6;
       common[type === 'movie' ? 'primary_release_date.gte' : 'first_air_date.gte'] = daysAgo(8 * 365, vietnamDate(now));
@@ -448,7 +451,12 @@ export class LiveLibrary implements LibrarySource {
       const rows = catalog === 'trending'
         ? pages.flatMap(page => (page.results ?? []).slice(0, 20))
         : Array.from({ length: 20 }, (_, index) => pages.map(page => page.results?.[index])).flat();
-      allIds.push(...new Set<number>(rows.filter(row => row && row.adult !== true && Number.isInteger(row.id)).map(row => row.id)));
+      const usable = rows.filter(row => row && row.adult !== true && Number.isInteger(row.id));
+      if (catalog === 'gems') {
+        const tooPopular = (r:{popularity?:number}) => Number(Math.log1p(Math.max(0,r.popularity ?? 0)) / Math.log(1001) > 0.45);
+        usable.sort((a,b) => tooPopular(a) - tooPopular(b));
+      }
+      allIds.push(...new Set<number>(usable.map(row => row.id)));
     }
     const screenings=new Map<number,string>();
     if (catalog==='cinema') {

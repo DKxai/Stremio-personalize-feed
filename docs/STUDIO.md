@@ -48,7 +48,7 @@ Nếu dùng tệp `.env` mặc định, có thể chạy `npm start`. Để biê
 
 1. Đăng nhập quản trị tại `/stremio/configure`. Chọn sở thích và khu vực trong **Dành cho bạn**. Lưu cấu hình TorBox, add-on và thứ tự chất lượng trong Studio.
 2. Mở **Stremio** hoặc **Catalogs** trong Studio. Khi có một cấu hình duy nhất, Studio tự gắn catalog khi quản trị viên tạo, mở hoặc lưu hồ sơ. Nếu hồ sơ đã được lưu vào tài khoản quản trị, Studio có thể khôi phục ngay lúc khởi động. Khi có nhiều hồ sơ, chọn **Dùng hồ sơ này cho catalog cá nhân** trên hồ sơ riêng. Mỗi lần chỉ một hồ sơ có quyền đọc thư viện. Lựa chọn tắt được giữ sau khi khởi động lại.
-3. Kiểm tra dòng **Đã xác minh … catalog trong manifest Studio** rồi chọn **Bật tải từng nguồn · V5** hoặc **Cập nhật bộ nhanh V5** trên đúng tài khoản. Nếu chưa liên kết, xem bộ cài thủ công bên dưới. Không cần cài thêm Personal Feed. Nếu đã cài riêng trước đây, sau khi kiểm tra các dòng mới hãy gỡ bản riêng để tránh trùng trên Home. Giữ kín URL cài đặt. Trường `build` tại `/health` của bản này là `studio-live-v5`.
+3. Kiểm tra dòng **Đã xác minh … catalog trong manifest Studio**, chọn **Đồng bộ bản gộp** trên đúng tài khoản rồi đóng và mở lại Stremio. Nếu đang dùng bộ tách, vào **Linked accounts → Gộp lại nguồn** trước. Nếu cài thủ công, dùng **Cài bản gộp V6**. Không cần cài thêm Personal Feed. Giữ kín URL cài đặt. Kiểm tra trường `build` tại `/health` có giá trị `studio-merged-v6`.
 4. Dùng **Tự đồng bộ Studio khi lưu** nếu muốn cập nhật manifest trên tài khoản cho phép tự đồng bộ. Mỗi lần chuyển hồ sơ cá nhân, thêm hoặc đổi tên nguồn thể thao, hãy đồng bộ lại để danh sách bộ lọc của Stremio phản ánh thay đổi. Nội dung catalog và các luồng thay đổi ở lần tải tiếp theo.
 5. **Phim chiếu rạp** dùng TMDB và khu vực đã chọn để tìm phim phát hành tại rạp trong 6 tuần qua, kể cả tái chiếu. Đây là thông tin phát hành.
 
@@ -58,16 +58,22 @@ Studio chuẩn bị trước hàng đầu của chủ hồ sơ sau khi khởi đ
 
 Các hàng **Phim lẻ** trên Home có mã riêng và xen kẽ phim bộ. Studio đưa hàng gợi ý phim lẻ lên đầu danh sách cá nhân. Các mục cần nhập từ khóa hoặc chọn bộ lọc vẫn ở Discover. Nếu Home chưa đổi, kiểm tra số hàng phim lẻ trong Studio và đồng bộ lại manifest. Thứ tự trên toàn màn hình còn phụ thuộc thứ tự addon trong Stremio.
 
+**Hoạt hình thế giới** có hai hàng phim lẻ và phim bộ riêng, tách khỏi Anime. **Đáng xem, ít người biết** lấy phim được đánh giá cao với lượng bình chọn vừa phải. Studio đọc tối đa bốn lượt để tìm ít nhất 12 phim trước khi lưu hàng đầu nếu dữ liệu cho phép. Bộ lọc hồ sơ vẫn được áp dụng.
+
+Trong **Catalogs → Posters**, chọn **RPDB**, nhập khóa rồi lưu. Catalog phim cá nhân trong Stremio và bảng phim của hồ sơ đang mở dùng cùng cấu hình. Tùy chọn Library/Continue Watching chỉ áp dụng cho chi tiết phim. Bật Poster Redirect để dùng ảnh gốc khi dịch vụ không có ảnh. Khóa RPDB có trong đường dẫn ảnh của dịch vụ, hãy giữ kín đường dẫn và dữ liệu trả về.
+
 ## Xem nguồn sớm
 
 - Mở đúng hồ sơ đã lưu, vào **Dành cho bạn → Nguồn ngay**. Với phim bộ, chọn tập. Màn hình hiển thị thời gian đến nguồn đầu tiên và xếp lại danh sách sau mỗi nhà cung cấp theo bộ lọc, thứ tự chất lượng đã lưu. Muốn ưu tiên 4K, đặt độ phân giải giảm dần trong Sort. Hiển thị tối đa 80 dòng, chờ tối đa 30 giây. Nguồn HTTPS có thể mở trực tiếp khi không cần tiêu đề đặc biệt. Dùng Stremio cho các nguồn khác.
-- Trong **Stremio**, chọn **Bật tải từng nguồn · V5** hoặc **Cập nhật bộ nhanh V5** trên tài khoản liên kết với đúng một cấu hình. Xác nhận, đóng hẳn rồi mở lại Stremio và chọn **All**. Nếu tự cài, mở **Cài nhanh V5**, thay bộ cũ bằng sáu mục nguồn và thêm bốn mục phụ đề nếu hồ sơ có addon phụ đề. Chỉ mục đầu có catalog. Có thể trở về bản gộp trong Linked accounts.
-- Mỗi địa chỉ Stremio nhận một danh sách. Studio trả đợt đầu ngay khi một nhà cung cấp có kết quả phát được, dành một mục cho 4K đến sau, rồi gửi thêm theo từng đợt. Sau các mục sớm, kết quả còn lại chung một đợt cuối. Mỗi đợt vẫn áp dụng bộ lọc. Ứng dụng quyết định thời điểm vẽ danh sách và thứ tự giữa các đợt. Nếu ứng dụng đợi tất cả, dùng **Nguồn ngay** trên web để thấy cập nhật liên tục. Một nhà cung cấp tự gộp nhiều nguồn bên trong chỉ trả được kết quả khi chính nó phản hồi.
-- Chế độ nhanh chạy song song các addon đã bật, bỏ qua nhóm điều kiện và tắt tải trước. Giữ bản gộp nếu cần điều kiện giữa các addon. Bản gộp chờ đủ nguồn trước khi sắp xếp. Không chia sẻ liên kết cài đặt, liên kết video hoặc ảnh chứa khóa.
+- **Bản gộp V6** trả danh sách phát được đầu tiên. Nếu còn nguồn đang tìm, chọn **Nguồn ngay · Xem thêm** để mở Studio với mã phim hoặc tập. Đăng nhập và mở đúng hồ sơ trong trình duyệt. Đường dẫn này không chứa mật khẩu, khóa hay URL cài đặt. Studio xếp lại danh sách khi nguồn khác về và giữ kết quả tối đa 90 giây cho cùng cấu hình, IP và phim. Yêu cầu mới sẽ nhận danh sách mới nhất. Stremio có thể lưu kết quả trên thiết bị nên việc mở lại màn hình chưa chắc gửi yêu cầu mới.
+- Một yêu cầu addon chỉ trả một danh sách cho Stremio. Để nhận nhiều đợt trong ứng dụng, chọn **Bật tải từng nguồn · V6** trên tài khoản liên kết một cấu hình, mở lại Stremio và chọn **All**. Bộ tách gồm sáu mục nguồn cùng tối đa bốn mục phụ đề. Chỉ mục đầu có catalog. Ứng dụng quyết định lúc hiển thị và thứ tự giữa các đợt. Nếu nhiều dịch vụ cùng nằm sau một URL trung gian, Studio chỉ nhận được danh sách khi URL đó phản hồi.
+- Với addon song song, bản gộp nhanh hiển thị trước ngưỡng dừng Dynamic Fetch, tiếp tục tìm, bỏ tải trước video và vẫn lọc, sắp xếp theo hồ sơ. Với nhóm điều kiện, bản gộp dùng bộ lập lịch cũ và có thể phải chờ. Nguồn ngay và bộ tách chạy song song, bỏ qua thứ tự nhóm. Đặt `STUDIO_MERGED_MODE=complete` để dùng bộ lập lịch cũ và chờ toàn bộ trong bản gộp.
 
 ## Phụ đề
 
-Bật SubDL, SubSource hoặc OpenSubtitles trong Addons. Chọn cả tiếng Việt và tiếng Anh để có bản nguồn khi thiếu tiếng Việt. Lưu cấu hình và cập nhật bộ nhanh V5 sau khi thêm nhà cung cấp phụ đề. Trong Stremio, các mục **SubDL**, **SubSource**, **OpenSubtitles** và **AI · Tiếng Việt** có tên riêng. Nguồn chưa xác định vẫn ở mục chính. Khi chỉ cài bản gộp, một số trình phát sẽ dùng tên hồ sơ cho mọi bản. Trên web có thể xem số bản theo nguồn và ngôn ngữ ở **Nguồn ngay**.
+Bật SubDL, SubSource hoặc OpenSubtitles trong Addons. Chọn cả tiếng Việt và tiếng Anh để có bản nguồn khi thiếu tiếng Việt. Khi nhận nguồn phát, Studio có thể tìm trước phụ đề mà chưa gọi dịch vụ dịch. Tắt bằng `STUDIO_PREFETCH_SUBTITLES=false`. Khi trình phát gửi thêm mã băm hoặc tên tệp, Studio tìm riêng cho đúng bản phát.
+
+Bản gộp giữ mã ngôn ngữ gốc để tự chọn và thêm nhóm **Tiếng Việt · SubDL**, **Tiếng Việt · SubSource**, **English · OpenSubtitles** hoặc **Tiếng Việt · AI** khi có. Một số trình phát vẫn hiện tên hồ sơ bên phải hoặc ẩn nhãn tùy chỉnh. Đặt `STUDIO_SUBTITLE_LABELS=iso` để bỏ các nhóm trùng. Trong **Nguồn ngay**, xem các bản đến sau và tải phụ đề theo từng nguồn.
 
 ### Dịch sang tiếng Việt
 
@@ -101,7 +107,11 @@ Mở **Live & Replay → Nguồn thể thao**. Thêm kênh trực tiếp hoặc 
 
 Chọn Live, Replay hoặc cả hai. Giá trị `auto` đọc loại và ID từ manifest. Nếu nhà cung cấp đặt tên riêng, nhập đúng type và ID catalog của họ. Với add-on chỉ có một chức năng, chọn **Chỉ Replay** hoặc **Chỉ Live** để nhận các danh mục đặt tên theo giải đấu.
 
-Studio gộp các sự kiện cùng môn, tên và thời điểm nếu xác định được. Mở sự kiện để lấy các luồng, giữ thông tin phát và dự phòng do add-on cung cấp. Nhãn Live dựa trên dữ liệu nhà cung cấp và không đảm bảo luồng xem được. Trang web lọc theo môn, nguồn và từ khóa. Trong Stremio chọn môn hoặc nguồn trong bộ lọc thể loại. Nguồn phải có catalog Stremio đọc được qua HTTPS công khai. Add-on chỉ cung cấp stream không tự tạo lịch thi đấu.
+V6 kiểm tra phản hồi nguồn trước khi đưa trận Live lên Home. Nếu ID trận không có nguồn hợp lệ, Studio thử các video con và loại mục chỉ dẫn cài đặt. Số nguồn là số liên kết nhận được. Máy chủ không phát thử video nên hạn chế khu vực, liên kết hết hạn hoặc lỗi máy chủ phát vẫn có thể xảy ra. Kênh riêng do bạn tự khai báo được giữ nguyên.
+
+**Replay → F1** có thêm StremVerse Replay mặc định. Studio yêu cầu riêng Motorsport bên cạnh All, nhận diện chặng theo mã F1 và đưa phiên Race lên trước nếu có. Một chặng có thể chỉ có tập thử hoặc phân hạng. Thêm nguồn khác bằng mẫu ở trên. Lọc theo môn hoặc nguồn trong Discover.
+
+Khi mở Replay, máy chủ có thể gọi `stremverse1.alwaysdata.net` để đọc manifest, danh sách công khai và liên kết của chặng được chọn. Studio không gửi khóa TorBox, RPDB hay lịch sử phim cho nguồn tích hợp này. Tắt ở **Nguồn thể thao → Nguồn tích hợp · Live và Replay** rồi bấm **Cập nhật nguồn**. Biến `STUDIO_PUBLIC_REPLAYS=false` đổi mặc định nếu chưa có lựa chọn đã lưu. Nếu đã thêm StremVerse riêng, Studio giữ thiết lập của bạn.
 
 ## Phạm vi
 

@@ -10,6 +10,7 @@ type Track = {
   url: string;
 };
 type Snapshot = {
+  subtitles?: Track[];
   streams?: Row[];
   ms: number;
   done?: boolean;
@@ -59,12 +60,29 @@ function Tracks({ path }: { path: string }) {
   useEffect(() => {
     const ac = new AbortController();
     abort.current = ac;
+    let received = false;
     void fetch(path, {
+      headers: { accept: 'application/x-ndjson' },
       signal: ac.signal,
       cache: 'no-store',
       redirect: 'error',
     })
       .then(async (res) => {
+        if (
+          res.headers.get('content-type')?.startsWith('application/x-ndjson')
+        ) {
+          await readStream(res, (event) => {
+            if (ac.signal.aborted) return;
+            if (event.subtitles) {
+              received = true;
+              set(event.subtitles.filter((t) => t.provider));
+            }
+            if (!received && event.done) set([]);
+            if (event.failed || event.timeout)
+              fail('Một nguồn phụ đề chưa phản hồi.');
+          });
+          return;
+        }
         const data = await res.json();
         if (!res.ok || !Array.isArray(data.subtitles)) throw Error();
         if (!ac.signal.aborted)
@@ -131,6 +149,29 @@ function Tracks({ path }: { path: string }) {
         ))}
         {!labels.size && <span>Chưa tìm thấy phụ đề nguồn.</span>}
       </div>
+      {tracks.some(
+        (t) => t.source !== 'ai' && t.url?.startsWith('https://')
+      ) && (
+        <details className="rounded-xl border border-white/10 px-3 py-2 text-xs">
+          <summary className="cursor-pointer">
+            Xem và tải phụ đề gốc theo nguồn
+          </summary>
+          {tracks
+            .filter((t) => t.source !== 'ai' && t.url?.startsWith('https://'))
+            .map((t, i) => (
+              <a
+                key={i}
+                href={t.url}
+                rel="noopener noreferrer"
+                referrerPolicy="no-referrer"
+                target="_blank"
+                className="block break-words py-2 text-violet-200 underline"
+              >
+                {t.lang} · {t.name || t.provider}
+              </a>
+            ))}
+        </details>
+      )}
       {ticket ? (
         <div className="flex flex-wrap items-center gap-2 text-xs text-violet-200">
           {stage === 'ready' ? (
@@ -275,20 +316,24 @@ export function LiveSources({
   root,
   token,
   close,
+  directVideo,
 }: {
   item: Film;
   root: string;
   token: string;
+  directVideo?: string;
   close: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [episodes, list] = useState<Episode[]>();
-  const [video, choose] = useState(item.type === 'movie' ? item.id : '');
+  const [video, choose] = useState(
+    directVideo || (item.type === 'movie' ? item.id : '')
+  );
   useEffect(() => {
     const el = dialog.current!;
     el.showModal();
     const ac = new AbortController();
-    if (root && item.type === 'series')
+    if (!directVideo && root && item.type === 'series')
       void fetch(
         '/' +
           encodeURIComponent(token) +
@@ -315,7 +360,7 @@ export function LiveSources({
       ac.abort();
       el.close();
     };
-  }, [item, token, root]);
+  }, [item.id, item.type, token, root, directVideo]);
   return (
     <dialog
       ref={dialog}
@@ -341,7 +386,8 @@ export function LiveSources({
           <p>Mở hồ sơ đã lưu trong Studio để xem nguồn.</p>
         ) : (
           <>
-            {item.type === 'series' &&
+            {!directVideo &&
+              item.type === 'series' &&
               (episodes === undefined ? (
                 <p>Đang tìm tập…</p>
               ) : episodes.length ? (

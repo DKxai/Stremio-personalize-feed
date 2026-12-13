@@ -10,9 +10,17 @@ import { trackResource } from '../../middlewares/analytics.js';
 
 import { stremioStreamRateLimiter } from '../../middlewares/ratelimit.js';
 import { subBatches } from '@aiostreams/core';
-import { collect, progressivePage } from './progressive.js';
+import { setImmediate } from 'node:timers/promises';
+import { pipeSnapshots, snapshotPool } from './snapshots.js';
+import { warmSubtitles } from './subtitle.js';
+import { collect, progressivePage, type LiveRow } from './progressive.js';
 
 const router: Router = Router();
+const searches = snapshotPool<{ rows: LiveRow[]; result: AIOStreamResponse }>(
+  32,
+  30000,
+  90000
+);
 
 const logger = createLogger('server');
 
@@ -28,7 +36,7 @@ router.get(
   '/:type/:id.json',
   async (
     req: Request<StreamParams>,
-    res: Response<AIOStreamResponse>,
+    res: Response<AIOStreamResponse & { cacheMaxAge?: number }>,
     next: NextFunction
   ) => {
     // Check if we have user data (set by middleware in authenticated routes)
@@ -54,46 +62,6 @@ router.get(
     try {
       const { type, id } = req.params;
 
-      if (!res.locals.batch && req.get('accept') === 'application/x-ndjson') {
-        res.set({
-          'Content-Type': 'application/x-ndjson; charset=utf-8',
-          'Cache-Control': 'private, no-store, no-transform',
-          'X-Accel-Buffering': 'no',
-        });
-        res.flushHeaders();
-        const started = performance.now();
-        const write = (event: object) => {
-          if (!res.destroyed && !res.writableEnded)
-            res.write(
-              JSON.stringify({
-                ...event,
-                ms: Math.round(performance.now() - started),
-              }) + '\n'
-            );
-        };
-        const timer = setTimeout(() => {
-          write({ timeout: true });
-          res.end();
-        }, 30000);
-        try {
-          await collect(
-            req.userData,
-            type,
-            id,
-            false,
-            () => {},
-            (streams) => write({ streams })
-          );
-          write({ done: true });
-        } catch {
-          write({ failed: true });
-        } finally {
-          clearTimeout(timer);
-          if (!res.writableEnded) res.end();
-        }
-        return;
-      }
-
       if (res.locals.batch) {
         if (Object.hasOwn(subBatches, res.locals.batch)) {
           res.status(404).end();
@@ -111,6 +79,73 @@ router.get(
               () => stremioStreamRateLimiter.tryConsume(req)
             )
           );
+        return;
+      }
+
+      const user = req.userData;
+      const interactive =
+        req.accepts('application/json', 'application/x-ndjson') ===
+        'application/x-ndjson';
+      const instant =
+        process.env.PERSONAL_HUB_EMBEDDED === 'true' &&
+        process.env.STUDIO_MERGED_MODE !== 'complete' &&
+        !provideStreamData &&
+        // Dynamic exit rules (e.g. waiting for two cached 4K links) start
+        // providers in parallel. Publish before that threshold and keep the
+        // remaining results. Explicit conditional groups still need their scheduler.
+        (user.dynamicAddonFetching?.enabled ||
+          user.groups?.enabled === false ||
+          !user.groups?.groupings?.length) &&
+        ['movie', 'series', 'anime'].includes(type);
+      if (interactive || instant) {
+        const job = searches([user, type, id], (publish) =>
+          collect(
+            user,
+            type,
+            id,
+            false,
+            () => {},
+            (rows, result) => publish({ rows, result })
+          )
+        );
+        if (interactive) {
+          pipeSnapshots(res, job, ({ rows }) => ({ streams: rows }));
+          return;
+        }
+        await job.read((value) => value.rows.length > 0);
+        // Coalesce providers finishing this turn, without a network grace period.
+        if (!job.end) await setImmediate();
+        const streams = [...(job.latest?.result.streams ?? [])];
+        const pending = !job.end;
+        if (
+          pending &&
+          streams.length &&
+          /^[a-z0-9_-]+(?::[a-z0-9_-]+){0,3}$/i.test(id)
+        ) {
+          const more = new URL(
+            '/stremio/configure',
+            appConfig.bootstrap.baseUrl
+          );
+          more.searchParams.set('watch', type + '/' + id);
+          streams.push({
+            name: 'Nguồn ngay · Xem thêm',
+            description: 'Mở Studio để xem những nguồn và phụ đề đến sau.',
+            externalUrl: more.href,
+          });
+        }
+        res
+          .vary('Accept')
+          .set({
+            'Cache-Control': 'private, no-store',
+            'X-Studio-Results': pending
+              ? 'partial'
+              : job.end === 'done'
+                ? 'complete'
+                : job.end!,
+          })
+          .json({ streams, cacheMaxAge: 0 });
+        if (streams.length && process.env.STUDIO_PREFETCH_SUBTITLES !== 'false')
+          warmSubtitles(user, type, id);
         return;
       }
 

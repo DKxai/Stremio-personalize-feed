@@ -207,9 +207,10 @@ export function PersonalCatalogs({
                 Studio · {movieRows} hàng phim lẻ trên Home
               </p>
               <p>
-                Chọn bộ nhanh V5 để tách tên phụ đề và nhận nguồn theo đợt. Mở
-                lại Stremio và chọn All. Nếu ứng dụng vẫn đợi, vào Dành cho bạn
-                → Nguồn ngay để xem từng đợt trên web.
+                Bản gộp V6 trả nguồn và phụ đề đầu tiên ngay khi có. Chọn Nguồn ngay
+                để xem danh sách được cập nhật liên tục. Nếu cần thêm các đợt ngay
+                trong Stremio, dùng bộ tách và chọn All. Khi bật nhóm điều kiện,
+                bản gộp vẫn tôn trọng thứ tự của nhóm.
               </p>
               <details>
                 <summary className="cursor-pointer">
@@ -266,7 +267,7 @@ export function PersonalCatalogs({
                       onClick={async () => {
                         if (
                           !window.confirm(
-                            'Đồng bộ bộ cài nhanh V5 (6 mục nguồn và tối đa 4 mục phụ đề) trên ' +
+                            'Đồng bộ bộ cài nhanh V6 (6 mục nguồn và tối đa 4 mục phụ đề) trên ' +
                               a.label +
                               '? Chế độ nhanh tải song song, bỏ qua nhóm điều kiện và tải trước. Gộp lại trong Linked accounts.'
                           )
@@ -292,8 +293,8 @@ export function PersonalCatalogs({
                       }}
                     >
                       {a.config.progressive
-                        ? 'Cập nhật bộ nhanh V5'
-                        : 'Bật tải từng nguồn · V5'}
+                        ? 'Cập nhật bộ nhanh V6'
+                        : 'Bật tải từng nguồn · V6'}
                     </Button>
                   </div>
                 ))}

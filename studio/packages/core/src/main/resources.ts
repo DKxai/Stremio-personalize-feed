@@ -1147,7 +1147,8 @@ export async function getSubtitles(
   id: string,
   extras?: string,
   discover?: (addon: Addon) => Promise<boolean>,
-  complete = false
+  complete = false,
+  onReady?: (value:AIOStreamsResponse<Subtitle[]>)=>void
 ): Promise<AIOStreamsResponse<Subtitle[]>> {
   logger.debug({ type, id, extras }, 'handling subtitle request');
 
@@ -1161,6 +1162,21 @@ export async function getSubtitles(
     })
   );
   const lists: Subtitle[][] = supportedAddons.map(() => []);
+  function snapshot(): AIOStreamsResponse<Subtitle[]> {
+    const seen = new Set<string>();
+    const ids = new Set<string>();
+    const allSubtitles: Subtitle[] = [];
+    for (const rows of lists) for (const track of rows) {
+      const unique=JSON.stringify([complete ? track.source : '',track.url,subtitleLanguage(track.lang)]);
+      if (seen.has(unique)) continue;
+      seen.add(unique);
+      const id = ids.has(track.id) ? track.id + '-' + getSimpleTextHash(track.url).slice(0,10) : track.id;
+      ids.add(id);
+      allSubtitles.push({ ...track, id });
+    }
+    allSubtitles.sort((a,b) => subtitlePriority(a.lang, ctx.userData) - subtitlePriority(b.lang, ctx.userData));
+    return { success: true, data: allSubtitles, errors: allSubtitles.length ? [] : [...errors] };
+  }
   const done = Promise.withResolvers<void>();
   let grace: NodeJS.Timeout | undefined;
   let closed = false;
@@ -1188,6 +1204,7 @@ export async function getSubtitles(
         const name = provider+' · '+(typeof r.name==='string' && r.name.trim() ? r.name.slice(0,120) : r.lang+' #'+(n+1));
         return {...r, id:source+'-'+getSimpleTextHash(r.url).slice(0,16), name, label:name, provider,source};
       });
+      if (rows.length) onReady?.(snapshot());
       // A preferred track is usable now. Give other providers a short chance
       // to add a better release without waiting for their full timeout.
       if (!complete && !grace && rows.some(s => subtitlePriority(s.lang, ctx.userData) === 0)) {
@@ -1202,20 +1219,7 @@ export async function getSubtitles(
   closed = true;
   clearTimeout(budget);
   clearTimeout(grace);
-  // Snapshot before returning. Late tasks can warm the wrapper cache only.
-  const seen = new Set<string>();
-  const ids = new Set<string>();
-  const allSubtitles: Subtitle[] = [];
-  for (const rows of lists) for (const track of rows) {
-    const unique=JSON.stringify([complete ? track.source : '',track.url,subtitleLanguage(track.lang)]);
-    if (seen.has(unique)) continue;
-    seen.add(unique);
-    const id = ids.has(track.id) ? track.id + '-' + getSimpleTextHash(track.url).slice(0,10) : track.id;
-    ids.add(id);
-    allSubtitles.push({ ...track, id });
-  }
-  allSubtitles.sort((a,b) => subtitlePriority(a.lang, ctx.userData) - subtitlePriority(b.lang, ctx.userData));
-  return { success: true, data: allSubtitles, errors: allSubtitles.length ? [] : [...errors] };
+  return snapshot();
 }
 
 export async function getAddonCatalog(
