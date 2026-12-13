@@ -70,6 +70,7 @@ test('standalone Studio protects the owner, saves a config and keeps the new fee
     PUBLIC_BASE_URL: base,
     NODE_USE_ENV_PROXY: '0',
     STUDIO_ENABLED: 'true',
+    STUDIO_PUBLIC_REPLAYS: 'false',
     STUDIO_SECRET_KEY: randomBytes(32).toString('hex'),
     STUDIO_ADMIN_AUTH: 'admin:' + password,
     DATABASE_URL: 'file:' + old,
@@ -159,7 +160,7 @@ test('standalone Studio protects the owner, saves a config and keeps the new fee
   }
   await start();
   assert.equal((await call('/')).headers.get('location'), '/stremio/configure');
-  assert.equal((await (await call('/health')).json()).build,'studio-live-v5');
+  assert.equal((await (await call('/health')).json()).build,'studio-merged-v6');
   assert.equal((await call('/manifest.json')).headers.get('location'),'/stremio/manifest.json');
   assert.ok(!(await session()).ok);
   assert.equal(
@@ -295,7 +296,7 @@ test('standalone Studio protects the owner, saves a config and keeps the new fee
     await readFile('studio/resources/templates/debrid-starter.json', 'utf8'),
   ).config;
   const created = await call('/api/v1/user', 'POST', {
-    config: { formatter, sortCriteria, presets: [], services: [] },
+    config: { formatter, sortCriteria, presets: [], services: [], rpdbApiKey:'fixture-rpdb-only' },
     password: 'Test-1!' + password,
   });
   const data = await created.json();
@@ -388,6 +389,14 @@ test('standalone Studio protects the owner, saves a config and keeps the new fee
   const builtIn=await (await call(root+'/manifest.json')).json();
   assert.equal(builtIn.catalogs.filter(c=>c.id==='pf-sports-now').length,1);
   assert(!JSON.stringify(builtIn).includes(ownerToken));
+  for (const name of ['stream','meta']) {
+    const resources=builtIn.resources.filter(r=>r.name===name);
+    assert.equal(resources.length,1);
+    assert(resources[0].types.includes('tv'));
+    assert(!resources[0].idPrefixes || resources[0].idPrefixes.includes('pf-tv-'));
+  }
+  for (const id of ['pf-animation','pf-movie-animation'])
+    assert(builtIn.catalogs.some(c=>c.id===id && !c.extra?.some(e=>e.isRequired)),id);
   const movieShelf=builtIn.catalogs[0];
   assert.equal(movieShelf.type,'movie');
   assert.equal(movieShelf.id,'pf-movie-recommended');
@@ -398,6 +407,8 @@ test('standalone Studio protects the owner, saves a config and keeps the new fee
     assert.equal(result.status,200);
     const home=await result.json();
     assert.ok(home.metas?.length>0 && home.metas.every(f=>f.type==='movie'), path);
+    assert.equal(result.headers.get('x-studio-catalog'),'personal');
+    assert(home.metas.every(f=>f.poster?.startsWith('https://api.ratingposterdb.com/fixture-rpdb-only/imdb/')));
   }
   assert.ok((await (await call(root+'/catalog/movie/pf-saved.json')).json()).metas.some(m=>m.id===films[0].id));
   const live=(await (await call(root+'/catalog/tv/pf-sports-now.json')).json()).metas;
@@ -425,6 +436,7 @@ test('standalone Studio protects the owner, saves a config and keeps the new fee
   const fixture = await call('/api/v1/user','POST',{
     config:{formatter, sortCriteria:{global:[{key:'resolution',direction:'desc'}]},
       preferredResolutions:['2160p','1080p','720p'], services:[], hideErrors:true,
+      dynamicAddonFetching:{enabled:true,condition:'count(resolution(cached(totalStreams), "2160p")) >= 2 or (totalTimeTaken >= 3500 and count(resolution(totalStreams, "2160p")) >= 10)'},
       presets:['fast','slow','subs','late'].map(name=>({type:'custom',instanceId:name,enabled:true,
         options:{name:name==='subs'?'SubSource':name,manifestUrl:mockUrl+'/'+name+'/manifest.json',timeout:5000}}))},
     password:'Test-2!'+password,
@@ -508,6 +520,48 @@ test('standalone Studio protects the owner, saves a config and keeps the new fee
   });
   assert.equal((await activateFixture.json()).data.translate,true);
   assert.equal((await configure({action:'read'})).status,403);
+  const follow=async path=>{
+    const res=await call(access+path,'GET',null,{accept:'application/x-ndjson'});
+    assert.match(res.headers.get('content-type'),/ndjson/);
+    const events=(await res.text()).trim().split('\n').map(line=>JSON.parse(line));
+    assert.equal(events.at(-1).done,true);
+    return events;
+  };
+  gate=Promise.withResolvers();
+  let expired6=false;
+  const timer=setTimeout(()=>{expired6=true;gate.resolve();},4000);
+  const countBefore=counts.fast;
+  const start6=performance.now();
+  const series='/stream/series/tt1234567%3A1%3A6.json';
+  const instant=await call(access+series);
+  const list=(await instant.json()).streams;
+  assert(!expired6,'Merged addon waited for the blocked 4K provider');
+  assert.equal(instant.headers.get('x-studio-results'),'partial');
+  assert.equal(list[0]?.url,'https://example.org/1080p.mkv');
+  assert.equal(new URL(list.at(-1).externalUrl).searchParams.get('watch'),'series/tt1234567:1:6');
+  assert(!list.at(-1).externalUrl.includes(f.encryptedPassword));
+  t.diagnostic('Merged FHD available while 4K remains blocked after '+Math.round(performance.now()-start6)+' ms');
+  gate.resolve();
+  clearTimeout(timer);
+  await follow(series);
+  const full=await call(access+series);
+  assert.equal(full.headers.get('x-studio-results'),'complete');
+  assert.deepEqual((await full.json()).streams.map(s=>s.url.split('/').pop()),['2160p.mkv','1080p.mkv','720p.mkv']);
+  assert.equal(counts.fast,countBefore+1,'web and native should reuse the same lookup');
+  const subpath='/subtitles/movie/delayed-v6.json';
+  const startSubs=performance.now();
+  const fastSub=await call(access+subpath);
+  const firstTracks=(await fastSub.json()).subtitles;
+  assert.equal(fastSub.headers.get('x-studio-results'),'partial');
+  assert.deepEqual(firstTracks.map(t=>t.lang),['vie','Tiếng Việt · SubSource']);
+  t.diagnostic('Merged Vietnamese track available after '+Math.round(performance.now()-startSubs)+' ms');
+  const allTracks=(await follow(subpath)).at(-2).subtitles;
+  assert(allTracks.some(t=>t.provider==='AI'));
+  assert(allTracks.some(t=>t.provider==='OpenSubtitles'));
+  assert(!allTracks.some(t=>t.id.startsWith('named-')));
+  const finalTracks=(await (await call(access+subpath)).json()).subtitles;
+  for(const lang of ['English · SubDL','English · OpenSubtitles','Tiếng Việt · AI','vie','eng'])
+    assert(finalTracks.some(t=>t.lang===lang),lang);
   const split=await Promise.all(['now',...parts].map(async b=>
     (await (await call(access+'/batch/'+b+'/subtitles/movie/delayed.json')).json()).subtitles));
   assert.deepEqual(split.map(group=>group.map(track=>track.source)),[['other'],['subdl'],['subsource'],['opensubs'],['ai']]);

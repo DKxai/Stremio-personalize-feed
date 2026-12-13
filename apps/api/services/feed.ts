@@ -219,7 +219,7 @@ export class FeedService {
     return task;
   }
 
-  private async paginate(key: string, skip: number, size: number, load: (state: DiscoveryList) => Promise<DiscoverBatch>, home = false, rotate = false, identity?: HomeIdentity, explicitDiscover=false) {
+  private async paginate(key: string, skip: number, size: number, load: (state: DiscoveryList) => Promise<DiscoverBatch>, home = false, rotate = false, identity?: HomeIdentity, explicitDiscover=false, minimum=1) {
     let list = this.discovery.get(key);
     if (!list) {
       list = identity && this.home ? await this.restore(key,identity) : this.newList();
@@ -263,7 +263,7 @@ export class FeedService {
       const index=preceding.findIndex(v=>v.id===identity.catalog);
       target.titles=materialized.diversify(identity,target.titles,preceding.slice(0,Math.max(0,index)).map(v=>v.id));
     };
-    const minimumHomeTitles = identity?.catalog === 'recommended' ? 4 : 1;
+    const minimumHomeTitles = identity?.catalog === 'recommended' ? 4 : minimum;
     const build=async()=>{
       const fresh=this.newList();
       for(let i=0;i<4 && !fresh.finished && fresh.titles.length<minimumHomeTitles;i++) await extend(fresh);
@@ -415,6 +415,6 @@ export class FeedService {
         type, id, candidates, signals.seeds, 'discover/' + state.revision + '/' + page + '/' + (state.sourceOffset??0),
         signals.community, state.titles.slice(-4));
       return { titles, more: source.more, nextOffset:source.nextOffset, sourceOrder:source.sourceOrder };
-    }, !query.genre, !query.genre && rotatingHomeRows.has(id), identity, Boolean(query.genre) || !catalogViews(profile).some(v=>v.id===catalog && v.type===type && v.home));
+    }, !query.genre, !query.genre && rotatingHomeRows.has(id), identity, Boolean(query.genre) || !catalogViews(profile).some(v=>v.id===catalog && v.type===type && v.home), id==='gems' || id==='animation' ? 12 : 1);
   }
 }

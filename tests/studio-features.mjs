@@ -238,3 +238,15 @@ test('Azure handles ASS, enforces quota errors without switching to a paid API, 
   quota = true;
   assert.equal((await read(track('two'))).code, 429);
 });
+
+test('RPDB personal catalog respects overrides and keeps cached TMDB originals intact', async () => {
+  const {catalogPosters} = await import('../studio/packages/core/dist/main/catalog.js');
+  const user = {posterService:'rpdb',rpdbApiKey:'fixture-rpdb-only',usePosterServiceForMeta:false};
+  const data = [{id:'tt0123456',poster:'https://images.example/movie.jpg'}];
+  const [movie] = await catalogPosters(user,data,'movie');
+  assert.equal(movie.poster,'https://api.ratingposterdb.com/fixture-rpdb-only/imdb/poster-default/tt0123456.jpg?fallback=true');
+  assert.equal(data[0].poster,'https://images.example/movie.jpg');
+  assert.deepEqual(await catalogPosters(user,data,'movie',false), data);
+  const [series] = await catalogPosters({...user,usePosterRedirectApi:true},data,'series');
+  assert.match(series.poster,/\/api\/v1\/posters\/rpdb/);
+});

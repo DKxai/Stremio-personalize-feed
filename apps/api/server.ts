@@ -124,7 +124,7 @@ export async function buildServer(db: PrismaClient, config: Config, providedMeta
     if (config.studio) {
       const rows = manifest.catalogs as Array<{type:string;id:string;name:string;extra?: Array<{isRequired?:boolean}>}>;
       const onHome = (row: typeof rows[number]) => !row.extra?.some(e => e.isRequired);
-      const featured = ['pf-recommended','pf-recent','pf-trending','pf-cinema'];
+      const featured = ['pf-recommended','pf-recent','pf-trending','pf-cinema','pf-animation'];
       const priority = (row: typeof rows[number]) => {
         if (!onHome(row)) return 20;
         const pos = featured.indexOf(row.id);
@@ -132,6 +132,7 @@ export async function buildServer(db: PrismaClient, config: Config, providedMeta
       };
       rows.sort((a,b) => priority(a) - priority(b));
       for (const row of rows) {
+        if (row.type === 'series' && row.id === 'pf-animation') row.name = 'Phim bộ · ' + row.name;
         if (row.type !== 'movie' || !onHome(row)) continue;
         row.id = 'pf-movie-' + row.id.slice(3);
         row.name = 'Phim lẻ · ' + row.name;
@@ -203,7 +204,7 @@ export async function buildServer(db: PrismaClient, config: Config, providedMeta
 
   app.get('/health', async () => {
     await db.$queryRaw`SELECT 1`;
-    return { status: 'ok', version: '0.7.0', studio:Boolean(config.studio), build: config.studio ? 'studio-live-v5' : 'personal-hub-sports-v2', sportsEditor:Boolean(config.editSports), metadata: library.mode, feedReady: library.mode === 'tmdb', storage: config.storageMode };
+    return { status: 'ok', version: '0.7.0', studio:Boolean(config.studio), build: config.studio ? 'studio-merged-v6' : 'personal-hub-sports-v2', sportsEditor:Boolean(config.editSports), metadata: library.mode, feedReady: library.mode === 'tmdb', storage: config.storageMode };
   });
   app.get('/', async (_request, reply) => reply.redirect('/configure'));
   app.get('/configure', async (_request, reply) => reply.type('text/html').send(configureHtml));
@@ -235,7 +236,7 @@ export async function buildServer(db: PrismaClient, config: Config, providedMeta
     const profile=await authenticate(request.headers.authorization);
     if(config.hubProfileId && !ownsHub(profile)) throw httpError(403,'Owner only');
     const memory=process.memoryUsage();const cpu=process.cpuUsage();
-    return {build:config.studio?'studio-live-v5':'personal-hub-sports-v2',uptimeSeconds:Math.round(process.uptime()),memory:{rssMb:Math.round(memory.rss/1048576),heapMb:Math.round(memory.heapUsed/1048576)},cpuSeconds:Math.round((cpu.user+cpu.system)/1e6),tmdb:tmdb?.stats(),stream:streams.stats(),warmer:warmer.stats(),...metrics.snapshot()};
+    return {build:config.studio?'studio-merged-v6':'personal-hub-sports-v2',uptimeSeconds:Math.round(process.uptime()),memory:{rssMb:Math.round(memory.rss/1048576),heapMb:Math.round(memory.heapUsed/1048576)},cpuSeconds:Math.round((cpu.user+cpu.system)/1e6),tmdb:tmdb?.stats(),stream:streams.stats(),warmer:warmer.stats(),...metrics.snapshot()};
   });
   app.put<{Body:{revision:number;rules:unknown}}>('/api/hub/rules', async request=>{
     const profile = await authenticate(request.headers.authorization);
@@ -270,7 +271,7 @@ export async function buildServer(db: PrismaClient, config: Config, providedMeta
     const profile = await authenticate(request.headers.authorization);
     const source=sports;
     if (!ownsHub(profile) || (!source && !channels.length)) throw httpError(404,'Sports not configured');
-    const [live,replays] = await Promise.all([source?.events(false)??[],source?.events(true)??[]]);
+    const [live,replays] = await Promise.all([source?.events(false).then(rows=>source.available(rows))??[],source?.events(true)??[]]);
     return { ...(source?.stats()??{sources:[],blockedHosts:[]}), live:[...live.map(e=>source!.preview(e)),...liveChannels()], replays:replays.map(e=>source!.preview(e)) };
   });
   app.get('/api/hub', async request => {
@@ -336,9 +337,14 @@ export async function buildServer(db: PrismaClient, config: Config, providedMeta
       if (query.search || (query.genre && !byProvider && !manualOnly && !sportGroups.includes(query.genre))) throw httpError(400,'Invalid sport');
       const replay=params.id==='pf-sports-replay';
       const events = manualOnly ? [] : await source?.events(replay)??[];
-      const entries = events.filter(e=>byProvider?source!.preview(e).providers.includes(byProvider):!query.genre || e.group===query.genre).map(e=>source!.preview(e));
+      const matching = events.filter(e=>byProvider?source!.preview(e).providers.includes(byProvider):!query.genre || e.group===query.genre);
+      // Stremio skip counts returned cards, not rejected directory entries.
+      const visible = source && !replay && config.studio
+        ? await source.available(matching.slice(0,Math.min(120,query.skip+30)),byProvider)
+        : matching;
+      const entries = visible.slice(query.skip,query.skip+30).map(e=>source!.preview(e));
       const manual = config.studio && !replay ? liveChannels().filter(c=>manualOnly || !query.genre || c.description.endsWith(' · '+query.genre)) : [];
-      return {metas:[...entries,...manual].slice(query.skip,query.skip+30),cacheMaxAge:0};
+      return {metas:[...entries,...manual.slice(Math.max(0,query.skip-visible.length))].slice(0,30),cacheMaxAge:0};
     }
     if (ownsHub(profile) && params.type === 'tv' && ['pf-f1','pf-football','pf-live'].includes(params.id) && (channels.length || config.studio)) {
       const query = parseCatalogQuery(params.extra);
