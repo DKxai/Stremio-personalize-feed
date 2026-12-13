@@ -354,3 +354,263 @@ test('switch off an automatic library without changing the saved preset or losin
   assert.deepEqual(restored.presets,profile.presets);
   assert.equal(restored.services[0].credentials.apiKey,'tb-fixture-only');
 });
+
+test(
+  'RD checks overlap, isolate ownership and keys, and share only in-flight hashes',
+  { timeout: 10000 },
+  async (t) => {
+    const { mkdtemp, rm } = await import('node:fs/promises');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const dir = await mkdtemp(join(tmpdir(), 'rd-studio-'));
+    const core = await import('../studio/packages/core/dist/index.js');
+    await core.initDb('sqlite://' + join(dir, 'check.db'));
+    t.after(async () => {
+      await core.closeDb();
+      await rm(dir, { recursive: true, force: true });
+    });
+    await core.initialiseConfig();
+    const {
+      StremThruService,
+      createRdStarter,
+      encryptString,
+      generatePlaybackUrl,
+      resolvePlaybackTarget,
+      parsePlaybackUrl,
+    } = core;
+    const ip = '192.0.2.4',
+      key = 'local-rd-fixture-only';
+    const make = (token = key) =>
+      new StremThruService({
+        serviceName: 'realdebrid',
+        clientIp: ip,
+        stremthru: {
+          baseUrl: 'https://example.invalid',
+          store: 'realdebrid',
+          token,
+        },
+        capabilities: { torrents: true, usenet: false },
+      });
+    const [a, b, c, d] = ['a', 'b', 'c', 'd'].map((x) => x.repeat(40));
+    const one = make(),
+      two = make(),
+      other = make('different-account');
+    const started = Promise.withResolvers(),
+      release = Promise.withResolvers(),
+      library = Promise.withResolvers();
+    const got = [];
+    const response = (magnet) => ({
+      data: {
+        items: magnet.map((hash) => ({ hash, status: 'cached', files: [] })),
+      },
+    });
+    for (const service of [one, two, other]) {
+      service.listMagnets = async () => library.promise;
+      service.stremthru = {
+        store: {
+          checkMagnet: async ({ magnet }) => {
+            got.push([...magnet]);
+            started.resolve();
+            await release.promise;
+            return response(magnet);
+          },
+        },
+      };
+    }
+    const first = one.checkMagnets([a, b], 'tt01', true);
+    await started.promise;
+    const second = two.checkMagnets([b, c], 'tt01', false);
+    const separate = other.checkMagnets([a], 'tt01', false);
+    release.resolve();
+    assert.deepEqual((await second).map((x) => x.hash).sort(), [b, c]);
+    assert.deepEqual(
+      (await separate).map((x) => x.hash),
+      [a],
+    );
+    library.resolve([
+      { hash: a, status: 'failed' },
+      { hash: b, status: 'downloaded' },
+    ]);
+    const rows = await first;
+    assert.equal(rows[0].status, 'failed');
+    assert.equal(rows[1].library, true);
+    assert.deepEqual(got.flat().sort(), [a, a, b, c]);
+    const clean = await one.checkMagnets([a, b], 'tt01', false);
+    assert(clean.every((x) => !x.library && x.status === 'cached'));
+    let tries = 0;
+    one.stremthru.store.checkMagnet = async ({ magnet }) => {
+      if (!tries++) throw new Error('network fixture');
+      return response(magnet);
+    };
+    await assert.rejects(
+      one.checkMagnets([d], 'tt01', false),
+      /network fixture/,
+    );
+    assert.equal((await one.checkMagnets([d], 'tt01', false)).length, 1);
+
+    await t.test(
+      'opt-in starts just one owned RD URL, then player reuses that link for the same IP',
+      async (t) => {
+        const user = {
+          uuid: 'fixture',
+          ip,
+          services: [
+            { id: 'realdebrid', enabled: true, credentials: { apiKey: key } },
+          ],
+        };
+        const cfg = { ...user, rdQuickPlay: true };
+        const file = { type: 'torrent', hash: a, sources: [], fileIndex: 1 };
+        const encrypted = encryptString(
+          JSON.stringify({ id: 'realdebrid', credential: key }),
+        ).data;
+        const url = generatePlaybackUrl(encrypted, 'fixture', file, 'film.mkv');
+        const row = {
+          url,
+          type: 'debrid',
+          service: { id: 'realdebrid', cached: true },
+          torrent: { infoHash: a },
+          addon: { serviceWrapped: true },
+        };
+        const target = parsePlaybackUrl(url);
+        const adds = [],
+          links = [];
+        t.mock.method(
+          StremThruService.prototype,
+          'addMagnet',
+          async function () {
+            adds.push(this.config.clientIp);
+            return {
+              id: 'new',
+              status: 'downloaded',
+              hash: a,
+              files: [{ name: 'film.mkv', link: 'opaque', index: 1, size: 1 }],
+            };
+          },
+        );
+        t.mock.method(
+          StremThruService.prototype,
+          'generateTorrentLink',
+          async (_, ip) => {
+            links.push(ip);
+            return 'https://video.invalid/' + ip;
+          },
+        );
+        assert.equal(createRdStarter(user, 'movie', 'tt1'), undefined);
+        assert.equal(
+          createRdStarter({ ...cfg, proxy: { enabled: true } }, 'movie', 'tt1'),
+          undefined,
+        );
+        assert.equal(
+          createRdStarter(
+            { ...cfg, autoRemoveDownloads: true },
+            'movie',
+            'tt1',
+          ),
+          undefined,
+        );
+        assert.equal(
+          createRdStarter({ ...cfg, services: [] }, 'movie', 'tt1'),
+          undefined,
+        );
+        const warm = createRdStarter(cfg, 'movie', 'tt1');
+        warm({ ...row, url: 'https://other.invalid/stream' });
+        warm({ ...row, service: { ...row.service, cached: false } });
+        warm({ ...row, torrent: { infoHash: a, private: true } });
+        await new Promise((r) => setImmediate(r));
+        assert.equal(adds.length, 0);
+        const finished = Promise.withResolvers();
+        const begin = createRdStarter(cfg, 'movie', 'tt1', async (...args) => {
+          try {
+            const value = await resolvePlaybackTarget(...args);
+            finished.resolve(value);
+            return value;
+          } catch (e) {
+            finished.reject(e);
+            throw e;
+          }
+        });
+        begin(row);
+        begin(row);
+        assert.equal(await finished.promise, 'https://video.invalid/' + ip);
+        assert.equal(
+          await resolvePlaybackTarget(target, { clientIp: ip }),
+          'https://video.invalid/' + ip,
+        );
+        assert.deepEqual(adds, [ip]);
+        assert.deepEqual(links, [ip]);
+        await resolvePlaybackTarget(target, { clientIp: '192.0.2.9' });
+        assert.deepEqual(links, [ip, '192.0.2.9']);
+      },
+    );
+
+    await t.test(
+      'Service Wrap starts RD before metadata, respects fast search and passes an owned cached link to the starter',
+      async (t) => {
+        const { resolveServiceWrappedStreams } =
+          await import('../studio/packages/core/dist/main/serviceWrapper.js');
+        const metadata = Promise.withResolvers(),
+          started = Promise.withResolvers();
+        const user = {
+          uuid: 'test',
+          ip,
+          rdSkipOwnership: true,
+          rdQuickPlay: true,
+          checkOwned: true,
+          serviceWrap: { enabled: true, services: ['realdebrid'] },
+          services: [
+            { id: 'realdebrid', enabled: true, credentials: { apiKey: key } },
+          ],
+        };
+        const addon = {
+          serviceWrapped: true,
+          preset: { id: 'b02', type: 'torrentio', options: {} },
+          name: 'test',
+          enabled: true,
+        };
+        const streams = [
+          {
+            id: '1',
+            type: 'p2p',
+            filename: 'Sample.2025.2160p.WEB-DL.mkv',
+            size: 1000000000,
+            addon,
+            torrent: { infoHash: c, sources: [], fileIdx: 1 },
+          },
+        ];
+        t.mock.method(
+          StremThruService.prototype,
+          'checkMagnets',
+          async function (hashes, sid, checkOwned) {
+            started.resolve({ hashes, sid, checkOwned });
+            return [{ id: -1, hash: c, status: 'cached', files: [] }];
+          },
+        );
+        const context = {
+          id: 'tt0100001',
+          getMetadata: () => metadata.promise,
+        };
+        const job = resolveServiceWrappedStreams(streams, context, user, [
+          addon,
+        ]);
+        assert.deepEqual(await started.promise, {
+          hashes: [c],
+          sid: context.id,
+          checkOwned: false,
+        });
+        metadata.resolve(undefined);
+        const results = await job;
+        assert.deepEqual(results.errors, []);
+        const first = results.streams[0];
+        assert.equal(first.service.cached, true);
+        const link = Promise.withResolvers();
+        createRdStarter(user, 'movie', context.id, async (target, scope) => {
+          link.resolve([target, scope]);
+          return undefined;
+        })(first);
+        const [target, scope] = await link.promise;
+        assert.equal(target.filename, streams[0].filename);
+        assert.equal(scope.clientIp, ip);
+      },
+    );
+  },
+);
