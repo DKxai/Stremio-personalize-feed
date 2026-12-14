@@ -5,6 +5,7 @@ Object.assign(process.env, {
   NODE_ENV: 'test',
   BASE_URL: 'http://localhost:7000',
   SECRET_KEY: '0'.repeat(64),
+  AIOSTREAMS_AUTH: 'fixture-owner:fixture-password',
   LOG_LEVEL: 'error',
   STUDIO_AI_SUBTITLE_PROVIDER: 'openai',
   STUDIO_AI_SUBTITLE_KEY: 'dummy-test-key',
@@ -392,6 +393,59 @@ test(
         capabilities: { torrents: true, usenet: false },
       });
     const [a, b, c, d] = ['a', 'b', 'c', 'd'].map((x) => x.repeat(40));
+    await t.test('a new proxy seek is not held up by an abandoned CDN range', { timeout: 4000 }, async (t) => {
+      const { createServer } = await import('node:http');
+      const { createRequire } = await import('node:module');
+      const { default: router } = await import('../studio/packages/server/dist/routes/api/proxy.js');
+      const express = createRequire(new URL('../studio/packages/server/package.json', import.meta.url))('express');
+      const firstRead = Promise.withResolvers();
+      const cancelled = Promise.withResolvers();
+      const requests = [];
+      const cdn = createServer((req, res) => {
+        if (req.url === '/redirect') {
+          res.writeHead(307, { location: '/movie' }).end();
+          return;
+        }
+        requests.push(req.headers.range);
+        if (req.headers.range === 'bytes=0-') {
+          res.once('close', cancelled.resolve);
+          firstRead.resolve();
+          return;
+        }
+        res.writeHead(206, {
+          'content-type': 'video/mp4',
+          'content-range': 'bytes 4096-4099/4100',
+          'content-length': 4,
+        }).end('seek');
+      });
+      const serve = async (server) => {
+        await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+        t.after(() => { server.closeAllConnections(); server.close(); });
+        return 'http://127.0.0.1:' + server.address().port;
+      };
+      const cdnUrl = await serve(cdn);
+      const app = express();
+      app.use('/api/v1/proxy', router);
+      const appUrl = await serve(createServer(app));
+      const proxy = new core.BuiltinProxy({
+        id: 'builtin', enabled: true, url: 'http://localhost:7000',
+        credentials: 'fixture-owner:fixture-password',
+      });
+      const [link] = await proxy.generateUrls([{ url: cdnUrl + '/redirect', filename: 'movie.mp4', type: 'stream' }]);
+      const url = appUrl + new URL(link).pathname;
+      const stopFirst = new AbortController();
+      t.after(() => stopFirst.abort());
+      const first = fetch(url, { headers: { range: 'bytes=0-' }, signal: stopFirst.signal }).catch(e => e);
+      await firstRead.promise;
+      stopFirst.abort();
+      const seek = await fetch(url, { headers: { range: 'bytes=4096-' } });
+      assert.equal(seek.status, 206);
+      assert.equal(seek.headers.get('content-range'), 'bytes 4096-4099/4100');
+      assert.equal(await seek.text(), 'seek');
+      await cancelled.promise;
+      assert.equal((await first).name, 'AbortError');
+      assert.deepEqual(requests, ['bytes=0-', 'bytes=4096-']);
+    });
     const one = make(),
       two = make(),
       other = make('different-account');

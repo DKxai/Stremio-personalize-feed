@@ -345,6 +345,13 @@ router.all(
     let data: z.infer<typeof ProxyDataSchema> | undefined;
     let clientIp: string | undefined;
     let session: ReturnType<typeof streamRegistry.open> | undefined;
+    // A seek can abandon the previous read while the CDN is still sending no
+    // headers. Release that upstream request without cancelling the new seek.
+    const upstream = new AbortController();
+    const onClose = () => {
+      if (!res.writableFinished) upstream.abort();
+    };
+    res.once('close', onClose);
 
     try {
       const {
@@ -466,6 +473,7 @@ router.all(
           headers: headers,
           dispatcher: dispatcher,
           body: isBodyRequest && !bodyDropped ? req : undefined,
+          signal: upstream.signal,
           bodyTimeout: 0,
           headersTimeout: 0,
         });
@@ -605,6 +613,7 @@ router.all(
 
       const errorCode = (error as NodeJS.ErrnoException)?.code;
       const isClientDisconnect =
+        upstream.signal.aborted ||
         errorCode === 'ERR_STREAM_PREMATURE_CLOSE' ||
         errorCode === 'ERR_STREAM_UNABLE_TO_PIPE' ||
         errorCode === 'ECONNRESET' ||
@@ -637,6 +646,7 @@ router.all(
         });
       }
     } finally {
+      res.off('close', onClose);
       // Ends this request only; the session idles out on its own.
       if (session?.ok) session.handle.close();
     }

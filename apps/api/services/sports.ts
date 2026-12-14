@@ -205,6 +205,29 @@ export class Sports {
   }
   private advertised?:Promise<{type:string;id:string;name:string;extra?:{name:string;isRequired?:boolean;options?:string[]}[]}[]>;
   private advertisedUntil=0;
+  // A single provider may expose several genres. Publish completed shelves
+  // to active browsers without treating a partial result as the final cache.
+  private readonly partial=new Map<boolean,Event[]>();
+  private readonly listeners=new Set<(replay:boolean,rows:Event[])=>void>();
+  watch(replay:boolean, receive:(rows:Event[])=>void) {
+    const notify=(mode:boolean,rows:Event[])=>{if(mode===replay)receive(rows);};
+    this.listeners.add(notify);
+    const rows=this.partial.get(replay);
+    if(rows)receive(rows);
+    return ()=>this.listeners.delete(notify);
+  }
+  private directoryEvents(items:Item[], replay:boolean):Event[] {
+    const entries=new Map<string,Event>();
+    for(const item of items) {
+      const text=[item.name,item.description,item.releaseInfo].join(' ');
+      if(setupPattern.test(text)){this.status.setupRequired=true;continue;}
+      if(!replay && (replayPattern.test(text) || /^(leaf:|recap:|replay_|highlight_)/i.test(item.id) ||
+        /\b(IPTV|24\/7|finished)\b/i.test(text) || startTime(item)>this.now()))continue;
+      const id='pf-tv-'+(replay?'replay-':'event-')+createHash('sha256').update(JSON.stringify([this.base.href,item.sourceType,item.id])).digest('hex').slice(0,24);
+      entries.set(id,{id,item,replay,group:groupOf(item),streams:[]});
+    }
+    return [...entries.values()];
+  }
   private async directory(replay:boolean, signal:AbortSignal) {
     const target=this.custom ? (replay?this.custom.replay:this.custom.live) : 'auto';
     if (!target || target==='off') return [];
@@ -247,9 +270,20 @@ export class Sports {
       return first?[first]:[];
     });
     const selected=[...new Set([...ordered,...requests])].slice(0,8);
-    const results=await Promise.allSettled(selected.map(f=>f.run()));
+    const shelves:Event[][]=selected.map(()=>[]);
+    // Preserve the manifest's order even when requests finish out of order.
+    const snapshot=()=>[...new Map(shelves.flat().map(event=>[event.id,event])).values()];
+    const results=await Promise.allSettled(selected.map(async(f,i)=>{
+      const rows=this.directoryEvents(await f.run(),replay);
+      shelves[i]=rows;
+      if(selected.length>1 && rows.length) {
+        const events=snapshot();
+        this.partial.set(replay,events);
+        for(const notify of this.listeners)notify(replay,events);
+      }
+    }));
     if(requests.length && results.every(r=>r.status==='rejected'))throw Error('Catalog unavailable');
-    return results.flatMap(r=>r.status==='fulfilled'?r.value:[]);
+    return snapshot();
   }
   private async streams(item:Item, signal:AbortSignal):Promise<Stream[]> {
     const type=item.sourceType??this.custom?.type??'sport';
@@ -326,18 +360,9 @@ export class Sports {
     if(this.direct) {
       // Trust the configured live catalog as an event directory. Only the
       // viewer requests media. Never send player credentials to a CDN probe.
-      const items=await this.directory(replay,AbortSignal.timeout(5500));
-      const entries=new Map<string,Event>();
-      for(const item of items) {
-        const text=[item.name,item.description,item.releaseInfo].join(' ');
-        if(setupPattern.test(text)){this.status.setupRequired=true;continue;}
-        if(!replay && (replayPattern.test(text) || /^(leaf:|recap:|replay_|highlight_)/i.test(item.id) ||
-          /\b(IPTV|24\/7|finished)\b/i.test(text) || startTime(item)>this.now()))continue;
-        const id='pf-tv-'+(replay?'replay-':'event-')+createHash('sha256').update(JSON.stringify([this.base.href,item.sourceType,item.id])).digest('hex').slice(0,24);
-        entries.set(id,{id,item,replay,group:groupOf(item),streams:[]});
-      }
-      if(!replay)this.status.candidates=entries.size;
-      return [...entries.values()];
+      const events=await this.directory(replay,AbortSignal.timeout(5500));
+      if(!replay)this.status.candidates=events.length;
+      return events;
     }
     const [items,today] = await Promise.all([
       replay ? this.recaps(signal) : this.catalog(this.custom?.live??'sports_live',signal),
@@ -394,7 +419,10 @@ export class Sports {
       else {this.replayFailed=true;this.replayCount=0;}
       this.cache.set(replay,{events:[],until:this.now()+10000});
       return [];
-    }).finally(()=>this.pending.delete(replay));
+    }).finally(()=>{
+      this.partial.delete(replay);
+      this.pending.delete(replay);
+    });
     this.pending.set(replay,task);
     return task;
   }
@@ -465,16 +493,25 @@ export class SportsPool {
     let finish!:()=>void,early:ReturnType<typeof setTimeout>|undefined,done=false;
     const ready=new Promise<void>(resolve=>{finish=resolve;});
     const timer=setTimeout(finish,group || provider ? 4500 : 2000);
+    const detach:(()=>void)[]=[];
     const reads=this.feeds.map(async(f,i)=>{
       if (provider && f.name!==provider) return;
-      const rows=await f.source.events(replay);
-      if (done) return;
-      lists[i]=rows;
-      if (!early && rows.some(e=>(!group || e.group===group) &&
-          (!f.includeGroups?.length || f.includeGroups.includes(e.group)))) early=setTimeout(finish,150);
+      const receive=(rows:Event[])=>{
+        if (done) return;
+        lists[i]=rows;
+        if (!early && rows.some(e=>(!group || e.group===group) &&
+            (!f.includeGroups?.length || f.includeGroups.includes(e.group)))) early=setTimeout(finish,150);
+      };
+      detach.push(f.source.watch(replay,receive));
+      receive(await f.source.events(replay));
     });
     try { await Promise.race([Promise.all(reads),ready]); }
-    finally { done=true;clearTimeout(timer);clearTimeout(early); }
+    finally {
+      done=true;
+      clearTimeout(timer);
+      clearTimeout(early);
+      for(const stop of detach)stop();
+    }
     const result:Match[]=[];
     const now=this.now();
     for(const [id,row] of this.listed)if(row.until<=now)this.listed.delete(id);
@@ -541,13 +578,23 @@ export class SportsPool {
       }
       return ready;
     };
+    let finish!:(value:Match)=>void, grace:ReturnType<typeof setTimeout>|undefined;
+    const playable=new Promise<Match>(resolve=>{finish=resolve;});
     const job=Promise.all(match.feeds.map(async({index,event},i)=>{
       lists[i]=await this.feeds[index]!.source.resolveEvent(event);
-      // Don't hide a valid feed behind a stalled second provider for this event.
-      if(!match.replay && lists[i]!.length && lists.length>1) snapshot();
-    })).then(snapshot).finally(()=>this.inFlight.delete(match.id));
-    this.inFlight.set(match.id,job);
-    return job;
+      // Allow nearby live alternatives to join the first playable result.
+      // Late providers still populate the cache for a subsequent selection.
+      if(!match.replay && lists[i]!.length && lists.length>1) {
+        snapshot();
+        grace??=setTimeout(()=>finish(snapshot()),150);
+      }
+    })).then(snapshot).finally(()=>{
+      clearTimeout(grace);
+      this.inFlight.delete(match.id);
+    });
+    const result=Promise.race([job,playable]);
+    this.inFlight.set(match.id,result);
+    return result;
   }
   async available(matches:Match[],provider?:string) {
     if(!this.direct)return matches;

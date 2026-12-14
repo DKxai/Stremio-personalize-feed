@@ -278,3 +278,67 @@ test('Studio lists live events before slow add-ons finish and opens no players o
   assert.equal((await pool.directory(false,'F1'))[0]?.group,'F1');
   assert.equal(streams,1);
 });
+
+test('Studio can open an F1 replay while All on the same provider is still loading', async () => {
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let catalogs = 0, streams = 0;
+  const source = { name: 'StremVerse', manifest, type: 'tv', live: 'off', replay: 'auto', origins: [] };
+  const pool = new SportsPool(undefined, [], [source], async input => {
+    const { pathname } = new URL(String(input));
+    if (pathname.endsWith('manifest.json')) return Response.json({ catalogs: [{
+      type: 'tv', id: 'stremverse_replays',
+      extra: [{ name: 'genre', isRequired: true, options: ['All', 'Motorsport'] }],
+    }] });
+    if (pathname.includes('/catalog/')) {
+      catalogs++;
+      if (pathname.endsWith('genre=All.json')) {
+        await gate;
+        return Response.json({ metas: [{ id: 'football', name: 'Premier League' }] });
+      }
+      return Response.json({ metas: [{ id: 'replay_f1_1', name: 'Monza' }] });
+    }
+    streams++;
+    return Response.json({ streams: [{ url: 'https://media.example/race' }] });
+  }, () => now, undefined, true);
+  pool.warm();
+  try {
+    const [home, filtered] = await Promise.all([pool.directory(true), pool.directory(true, 'F1')]);
+    assert.equal(pool.stats().refreshing, true);
+    assert.equal(home.length, 1);
+    assert.deepEqual(filtered.map(e => e.id), home.map(e => e.id));
+    assert.equal(streams, 0);
+    assert.equal((await pool.play(home[0]!.id))[0]?.url, 'https://media.example/race');
+  } finally { release(); }
+  assert.deepEqual((await pool.events(true)).map(e => e.group), ['F1', 'Bóng đá']);
+  assert.equal(catalogs, 2);
+  assert.equal(streams, 1);
+});
+
+test('Studio returns a playable live feed before a stalled backup and retains the late option', async () => {
+  const sources = ['main', 'backup'].map(name => ({
+    name, manifest: 'https://' + name + '.example/manifest.json', type: 'tv', live: 'live', origins: [],
+  }));
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let streams = 0;
+  const pool = new SportsPool(undefined, [], sources, async input => {
+    const { hostname, pathname } = new URL(String(input));
+    if (pathname.endsWith('manifest.json')) return Response.json({ catalogs: [{ type: 'tv', id: 'live' }] });
+    if (pathname.includes('/catalog/')) return Response.json({ metas: [{ id: 'match', name: 'Premier League' }] });
+    streams++;
+    if (hostname === 'backup.example') await gate;
+    return Response.json({ streams: [{ url: 'https://' + hostname + '/match' }] });
+  }, () => now, undefined, true);
+  const [match] = await pool.directory(false);
+  // Never leave a failing test waiting on a provider that cannot complete.
+  const guard = setTimeout(release, 1500);
+  try {
+    const [first, second] = await Promise.all([pool.play(match!.id), pool.play(match!.id)]);
+    assert.deepEqual(first.map(s => s.name), ['main']);
+    assert.deepEqual(second, first);
+  } finally { clearTimeout(guard); release(); }
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual((await pool.play(match!.id)).map(s => s.name), ['main', 'backup']);
+  assert.equal(streams, 2);
+});
