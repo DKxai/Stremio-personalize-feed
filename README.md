@@ -1,12 +1,16 @@
 # Personal Hub · Botkeep
 
-Bản triển khai dành cho GitHub Import. Mã nguồn đầy đủ và bộ build Docker nằm ở [bản nguồn 5a3ade5](https://github.com/DKxai/Stremio-personalize-feed/tree/5a3ade528d8daa3110b1751257a1059e9ea9f188). Nhánh này đóng gói sẵn Feed, Studio, giao diện và trình phát web. Không merge nhánh triển khai ngược vào main.
+Bản triển khai dành cho GitHub Import. Mã nguồn đầy đủ và bộ build Docker nằm ở [bản nguồn 0b3757e](https://github.com/DKxai/Stremio-personalize-feed/tree/0b3757efbcfa3485558c7e1fe86f193a37a278d0). Nhánh này đóng gói sẵn Feed, Studio, giao diện và trình phát web. Không merge nhánh triển khai ngược vào main.
 
 ## Cập nhật Studio đang chạy
 
-Dùng nhánh **botkeep-progressive** và **Merge files**. Giữ nguyên thư mục dữ liệu, .env và khóa. Khởi động lại một lần, kiểm tra `/health` có `build` bằng `studio-rd-v9`. Mở hồ sơ cũ trong **Services → Accounts → Nguồn Debrid**, [chọn dịch vụ và lưu](docs/STUDIO.md#chọn-real-debrid-hoặc-torbox). Nếu manifest thay đổi, chọn **Stremio → Đồng bộ bản gộp**. Nếu đang dùng bộ tách, chọn **Linked accounts → Gộp lại nguồn** trước. Mở lại Stremio. Dùng **Dành cho bạn → Nguồn ngay** để xem danh sách tiếp tục cập nhật trên web. Xem [hướng dẫn cài đặt](docs/STUDIO.md#cài-vào-stremio).
+Dùng nhánh **botkeep-progressive** và **Merge files**. Giữ nguyên thư mục dữ liệu, .env và khóa. Khởi động lại một lần, kiểm tra `/health` có `build` bằng `studio-rd-v10`. Mở hồ sơ cũ trong **Services → Accounts → Nguồn Debrid**, [chọn dịch vụ và lưu](docs/STUDIO.md#chọn-real-debrid-hoặc-torbox). Nếu manifest thay đổi, chọn **Stremio → Đồng bộ bản gộp**. Nếu đang dùng bộ tách, chọn **Linked accounts → Gộp lại nguồn** trước. Mở lại Stremio. Dùng **Dành cho bạn → Nguồn ngay** để xem danh sách tiếp tục cập nhật trên web. Xem [hướng dẫn cài đặt](docs/STUDIO.md#cài-vào-stremio).
 
-Với Real-Debrid, mở **Services → Accounts → Tốc độ Real-Debrid**. Để thử nguồn thứ hai khi nguồn được chọn chậm, bật **Dự phòng sau 1,5 giây** và lưu hồ sơ. Xem [hướng dẫn tìm và chuẩn bị nguồn](docs/STUDIO.md#tốc-độ-real-debrid) trước khi bật tạo liên kết sớm.
+Với Real-Debrid, mở **Services → Accounts → Tốc độ Real-Debrid**. Bật **Tìm nguồn nhanh** và, nếu muốn bắt đầu tìm ngay khi xem chi tiết, bật **Tìm trước khi mở phim lẻ**. Tùy chọn thứ hai có thể tăng lượt tra cứu. Để thử nguồn thứ hai khi nguồn được chọn chậm, bật **Dự phòng sau 1,5 giây** và lưu hồ sơ. Xem [hướng dẫn tìm và chuẩn bị nguồn](docs/STUDIO.md#tốc-độ-real-debrid) trước khi bật tạo liên kết sớm.
+
+Trong [Live & Replay](docs/STUDIO.md#live--replay), kiểm tra hai công tắc StremVerse và các manifest cá nhân của Sports Streams, Formulio. V10 đọc lịch trước và mở đúng phiên F1 khi xem lại.
+
+Trình phát web giữ nguyên bản đã phát hành từ [5a3ade5](https://github.com/DKxai/Stremio-personalize-feed/tree/5a3ade528d8daa3110b1751257a1059e9ea9f188/studio/packages/web) vì mã trình phát không đổi. Mục thông tin trình phát có thể hiện mã cũ. Kiểm tra phiên bản máy chủ tại `/health`.
 
 ## Cập nhật đang tạm dừng
 

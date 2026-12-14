@@ -162,7 +162,7 @@ test('standalone Studio protects the owner, saves a config and keeps the new fee
   }
   await start();
   assert.equal((await call('/')).headers.get('location'), '/stremio/configure');
-  assert.equal((await (await call('/health')).json()).build,'studio-rd-v9');
+  assert.equal((await (await call('/health')).json()).build,'studio-rd-v10');
   assert.equal((await call('/manifest.json')).headers.get('location'),'/stremio/manifest.json');
   assert.ok(!(await session()).ok);
   const checkPathRD='/api/v1/debrid/account/check';

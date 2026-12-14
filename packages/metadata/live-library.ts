@@ -469,7 +469,9 @@ export class LiveLibrary implements LibrarySource {
     const start = sliceOffset ?? 0;
     let size = allIds.length;
     if (sliceOffset !== undefined) size = catalog === 'recommended' ? 12 : 20;
-    else if (round < 0) size = catalog === 'recommended' ? 8 : 16;
+    // Return the visible strip first. Continue at nextOffset without dropping
+    // the tail of the page or changing the weekly trend rank.
+    else if (round < 0) size = platformRow || airing ? 12 : 8;
     else if (round === 0) size = 40;
     const ids = allIds.slice(start, start + size);
     const end = start + ids.length;
@@ -489,7 +491,7 @@ export class LiveLibrary implements LibrarySource {
     return {
       more, nextOffset, sourceOrder: round < 0 || sliceOffset !== undefined ? createHash('sha256').update(allIds.join(',')).digest('hex') : undefined,
       titles: filtered.map(t => catalog==='cinema' ? {...t,releaseDate:screenings.get(t.tmdbId!),
-        activityNote:'Khởi chiếu tại '+prefs.region+' · '+screenings.get(t.tmdbId!)} : catalog === 'trending' ? { ...t, weeklyTrend: 1 - ids.indexOf(t.tmdbId!) / Math.max(1, ids.length) } : t),
+        activityNote:'Khởi chiếu tại '+prefs.region+' · '+screenings.get(t.tmdbId!)} : catalog === 'trending' ? { ...t, weeklyTrend: 1 - allIds.indexOf(t.tmdbId!) / Math.max(1, allIds.length) } : t),
       revision: `${today}:${Math.floor(this.now().getTime() / 1_800_000)}`, source: 'tmdb',
     };
   }

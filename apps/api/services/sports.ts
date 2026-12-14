@@ -120,7 +120,7 @@ export class Sports {
   }
   private replayCount=0;
   private replayFailed=false;
-  stats() { return {...this.status, replayCount:this.replayCount,replayFailed:this.replayFailed, blockedHosts:[...this.blocked], replayCatalog:Boolean(this.replayCatalog)}; }
+  stats() { return {...this.status, refreshing:this.pending.size>0, replayCount:this.replayCount,replayFailed:this.replayFailed, blockedHosts:[...this.blocked], replayCatalog:Boolean(this.replayCatalog)}; }
   private async request(url:URL, signal:AbortSignal, segment=false) {
     if (!this.origins.has(url.origin) || url.username || url.password || url.protocol !== 'https:') {
       this.status.blockedOrigin = true;
@@ -171,12 +171,37 @@ export class Sports {
       if(!target || target==='off')return false;
       if(target!=='auto')return id===target && type===this.custom?.type;
       const label=id+' '+name;
-      if(/highlight|schedule|upcoming|preview|today|iptv|24.7/i.test(label))return false;
-      if(/replay|recap|xem lại|full.match|full.race|on.demand|past.events|archive|classic/i.test(label))return replay;
-      if(/live|now|trực tiếp/i.test(label))return !replay;
+      if(/schedule|upcoming|preview|today|iptv|24.7/i.test(label))return false;
+      if(/replay|recap|highlight|formulio|xem lại|full.match|full.race|on.demand|past.events|archive|classic/i.test(label))return replay;
+      if(/live|now|trực tiếp/i.test(label))return !replay && this.custom?.live!=='off';
       // A single-purpose sports provider can label its catalogs by league only.
       if(replay)return this.custom?.live==='off';
       return !!this.custom && (!this.custom.replay || this.custom.replay==='off');
+  }
+  // Formulio catalogs describe broadcasters. A stream belongs to a released
+  // session in meta.videos, never to an arbitrary first episode of the parent.
+  private async sessions(parents:Item[],signal:AbortSignal):Promise<Item[]> {
+    const feeds=parents.slice(0,12);
+    const results:Item[]=[];
+    let index=0;
+    const worker=async()=>{
+      while(index<feeds.length && !signal.aborted) {
+        const parent=feeds[index++]!;
+        const data=await this.json('meta/series/'+encodeURIComponent(parent.id)+'.json',signal).catch(()=>null);
+        if(data?.meta?.id!==parent.id || !Array.isArray(data.meta.videos)) continue;
+        for(const v of data.meta.videos.slice(-500)) {
+          const title=v?.title || v?.name;
+          if(typeof v?.id!=='string' || !v.id.startsWith(parent.id+':') ||
+             !/^[\w:.=+-]{1,512}$/.test(v.id) || typeof title!=='string' || !title.trim() ||
+             (v.released && Date.parse(v.released)>this.now()))continue;
+          results.push({...parent,id:v.id,name:title.trim().slice(0,320)+' · '+parent.name,
+            released:v.released,releaseInfo:undefined,streams:v.streams,videos:undefined});
+        }
+      }
+    };
+    await Promise.all(Array.from({length:Math.min(3,feeds.length)},worker));
+    const date=(item:Item)=>Date.parse(item.released??'')||0;
+    return results.sort((a,b)=>date(b)-date(a)||a.id.localeCompare(b.id)).slice(0,300);
   }
   private advertised?:Promise<{type:string;id:string;name:string;extra?:{name:string;isRequired?:boolean;options?:string[]}[]}[]>;
   private advertisedUntil=0;
@@ -208,9 +233,21 @@ export class Sports {
       const standard=allOption?[allOption]:genre?.isRequired && options.length?options:[undefined];
       const otherSports=options.filter(v=>/football|soccer|hockey|baseball|basketball|tennis/i.test(v));
       const genres=replay?[...new Set([...motor,...standard,...otherSports])]:standard;
-      return genres.map(g=>()=>this.catalog(c.id,signal,c.type,g).then(items=>items.map(m=>({...m,category:[m.category,c.name,g,/^(F1 Live|Motorsport Hub)$/i.test(this.custom?.name??'') ? this.custom?.name : ''].join(' '),sourceType:c.type}))));
-    }).slice(0,8);
-    const results=await Promise.allSettled(requests.map(f=>f()));
+      return genres.map(g=>({catalog:c,run:async()=>{
+        const items=(await this.catalog(c.id,signal,c.type,g)).map(m=>({...m,
+          category:[m.category,c.name,g,/^(F1 Live|Motorsport Hub)$/i.test(this.custom?.name??'') ? this.custom?.name : ''].join(' '),
+          sourceType:c.type}));
+        return replay && c.type==='series' && /formulio/i.test([c.id,c.name,this.custom?.name,this.base.hostname].join(' '))
+          ? this.sessions(items,signal) : items;
+      }}));
+    });
+    // Reserve room for every shelf before fetching additional sports genres.
+    const ordered=matches.slice(0,8).flatMap(c=>{
+      const first=requests.find(r=>r.catalog===c);
+      return first?[first]:[];
+    });
+    const selected=[...new Set([...ordered,...requests])].slice(0,8);
+    const results=await Promise.allSettled(selected.map(f=>f.run()));
     if(requests.length && results.every(r=>r.status==='rejected'))throw Error('Catalog unavailable');
     return results.flatMap(r=>r.status==='fulfilled'?r.value:[]);
   }
@@ -225,7 +262,7 @@ export class Sports {
     const inline=this.playable(item);
     if (inline.length) return inline;
     const first=await request(type,item.id);
-    if (first.length || signal.aborted) return first;
+    if (first.length || signal.aborted || (type==='series' && /^hpytt/i.test(item.id) && item.id.includes(':'))) return first;
 
     // The event can be a parent record. Resolve only same-addon JSON paths,
     // never request arbitrary media URLs or forward any playback headers.
@@ -253,6 +290,7 @@ export class Sports {
     return (payload.streams as Stream[]).filter(s=>{
       if (!s) return false;
       const link=s.url ?? (this.direct?s.externalUrl:undefined);
+      if (typeof link!=='string' && this.direct && s.infoHash) this.status.setupRequired=true;
       if (typeof link!=='string') return this.direct && typeof s.ytId==='string' && /^[A-Za-z0-9_-]{11}$/.test(s.ytId) && !setupPattern.test([s.name,s.title].join(' '));
       if (setupPattern.test([s.title,s.name,s.description].join(' ')) || /\/configure\/?(\?|$)/i.test(link)) {
         this.status.setupRequired = true;
@@ -266,7 +304,7 @@ export class Sports {
   private async catalog(id:string,signal:AbortSignal,type=this.custom?.type??'sport',genre?:string):Promise<Item[]> {
     const data = await this.json('catalog/'+type+'/'+encodeURIComponent(id)+(genre?'/genre='+encodeURIComponent(genre):'')+'.json',signal);
     if (!Array.isArray(data.metas)) throw Error('Invalid sports catalog');
-    return data.metas.filter((m:Item)=>m && typeof m.id==='string' && /^[\w:.=+-]{1,390}$/.test(m.id) && typeof m.name==='string').slice(0,100);
+    return data.metas.filter((m:Item)=>m && typeof m.id==='string' && /^[\w:.=+-]{1,390}$/.test(m.id) && typeof m.name==='string' && m.name.trim()).slice(0,this.direct?150:100);
   }
   private async recaps(signal:AbortSignal) {
     if(this.custom) {
@@ -293,7 +331,8 @@ export class Sports {
       for(const item of items) {
         const text=[item.name,item.description,item.releaseInfo].join(' ');
         if(setupPattern.test(text)){this.status.setupRequired=true;continue;}
-        if(!replay && (replayPattern.test(text) || /^recap:/i.test(item.id) || startTime(item)>this.now()))continue;
+        if(!replay && (replayPattern.test(text) || /^(leaf:|recap:|replay_|highlight_)/i.test(item.id) ||
+          /\b(IPTV|24\/7|finished)\b/i.test(text) || startTime(item)>this.now()))continue;
         const id='pf-tv-'+(replay?'replay-':'event-')+createHash('sha256').update(JSON.stringify([this.base.href,item.sourceType,item.id])).digest('hex').slice(0,24);
         entries.set(id,{id,item,replay,group:groupOf(item),streams:[]});
       }
@@ -381,7 +420,7 @@ export class Sports {
       name = [/\bF1\b/i.test(name) ? '' : 'F1', year && !name.includes(year) ? year : '', name].filter(Boolean).join(' · ');
     }
     return {id,type:'tv',name,poster:replay && group!=='F1' ? undefined : item.poster,posterShape:'landscape',
-      description:(replay?'Xem lại':this.direct?(event.streams.length?'Live · '+event.streams.length+' nguồn':'Đang kiểm tra'):'Đang trực tiếp')+' · '+group};
+      description:(replay?'Xem lại':this.direct?(event.streams.length?'Live · '+event.streams.length+' nguồn':'Live theo nguồn'):'Đang trực tiếp')+' · '+group};
   }
 }
 
@@ -405,13 +444,63 @@ export class SportsPool {
         r.match.feeds.some(f=>f.index===index)).length;
       return {name,...stats};
     });
-    return {sources,checked:Math.max(...sources.map(s=>s.checked)),failed:sources.every(s=>s.failed),
+    return {sources,refreshing:sources.some(s=>s.refreshing),checked:Math.max(...sources.map(s=>s.checked)),failed:sources.every(s=>s.failed),
       verified:sources.reduce((n,s)=>n+s.verified,0),candidates:sources.reduce((n,s)=>n+s.candidates,0),
       blockedOrigin:sources.some(s=>s.blockedOrigin),blockedHosts:[...new Set(sources.flatMap(s=>s.blockedHosts))],
       setupRequired:sources.some(s=>s.setupRequired),replayCatalog:sources.some(s=>s.replayCatalog)};
   }
-  async events(replay:boolean){
-    const lists=await Promise.all(this.feeds.map(f=>f.source.events(replay)));
+  // Directory browsing never opens playback links. A stalled add-on must
+  // not block an unrelated source. Keep active event IDs through selection.
+  private readonly listed=new Map<string,{until:number;match:Match}>();
+  warm() {
+    if (!this.direct) return;
+    for (const f of this.feeds) {
+      void f.source.events(false);
+      void f.source.events(true);
+    }
+  }
+  async directory(replay:boolean, group?:string, provider?:string) {
+    if (!this.direct) return this.events(replay);
+    const lists:Event[][]=this.feeds.map(()=>[]);
+    let finish!:()=>void,early:ReturnType<typeof setTimeout>|undefined,done=false;
+    const ready=new Promise<void>(resolve=>{finish=resolve;});
+    const timer=setTimeout(finish,group || provider ? 4500 : 2000);
+    const reads=this.feeds.map(async(f,i)=>{
+      if (provider && f.name!==provider) return;
+      const rows=await f.source.events(replay);
+      if (done) return;
+      lists[i]=rows;
+      if (!early && rows.some(e=>(!group || e.group===group) &&
+          (!f.includeGroups?.length || f.includeGroups.includes(e.group)))) early=setTimeout(finish,150);
+    });
+    try { await Promise.race([Promise.all(reads),ready]); }
+    finally { done=true;clearTimeout(timer);clearTimeout(early); }
+    const result:Match[]=[];
+    const now=this.now();
+    for(const [id,row] of this.listed)if(row.until<=now)this.listed.delete(id);
+    const groups=new Map<string,Match[]>();
+    for(const row of this.merge(lists)){
+      if(group && row.group!==group)continue;
+      const hit=this.resolved.get(row.id);
+      if(hit && hit.until>now && !hit.match.streams.length)continue;
+      this.listed.set(row.id,{match:row,until:now+(replay?180000:25000)});
+      if(this.listed.size>2000)this.listed.delete(this.listed.keys().next().value!);
+      const items=groups.get(row.group)??[];
+      items.push(hit && hit.until>now ? hit.match:row);
+      groups.set(row.group,items);
+    }
+    // Do not let an entire season of F1 replays crowd other sports off Home.
+    for(let i=0;result.length<1000;i++) {
+      const start=result.length;
+      for(const rows of groups.values())if(rows[i])result.push(rows[i]!);
+      if(start===result.length)break;
+    }
+    return result;
+  }
+  async events(replay:boolean) {
+    return this.merge(await Promise.all(this.feeds.map(f=>f.source.events(replay))));
+  }
+  private merge(lists:Event[][]) {
     const merged=new Map<string,Match>();
     lists.forEach((events,index)=>{
       const selected=this.feeds[index]!.includeGroups;
@@ -419,10 +508,15 @@ export class SportsPool {
         if(selected?.length && !selected.includes(event.group))continue;
         const name=event.item.name.normalize('NFKC').toLowerCase().replace(/\s+/g,' ').trim();
         const time=startTime(event.item);
-        const key=JSON.stringify([event.group,name,Number.isFinite(time)?time:(this.direct&&!replay?name:event.id)]);
+        const key=JSON.stringify([event.group,name,Number.isFinite(time)?time:(this.direct&&!event.replay?name:event.id)]);
         const existing=merged.get(key);
-        if(existing)existing.feeds.push({index,event});
-        else merged.set(key,{...event,feeds:[{index,event}]});
+        // Some directories use the league name for every concurrent match.
+        // Never collapse two different IDs from the same broadcaster.
+        if (existing && !existing.feeds.some(f=>f.index===index)) {
+          existing.feeds.push({index,event});
+        } else {
+          merged.set(existing ? key+event.id : key,{...event,feeds:[{index,event}]});
+        }
       }
     });
     return [...merged.values()].sort((a,b)=>sportGroups.indexOf(a.group)-sportGroups.indexOf(b.group));
@@ -494,6 +588,8 @@ export class SportsPool {
     if(!/^pf-tv-(event|replay)-[a-f0-9]{24}$/.test(id))return;
     const cached=this.resolved.get(id);
     if(cached && cached.match.streams.length && cached.until>this.now())return cached.match;
+    const listed=this.listed.get(id);
+    if(listed && listed.until>this.now())return listed.match;
     const match=(await this.events(id.startsWith('pf-tv-replay-'))).find(e=>e.id===id);
     if(match)return match;
     if(cached && cached.match.streams.length && cached.until+180000>this.now())return {...cached.match,streams:[]};

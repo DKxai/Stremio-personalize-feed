@@ -204,7 +204,7 @@ export async function buildServer(db: PrismaClient, config: Config, providedMeta
 
   app.get('/health', async () => {
     await db.$queryRaw`SELECT 1`;
-    return { status: 'ok', version: '0.7.0', studio:Boolean(config.studio), build: config.studio ? 'studio-rd-v9' : 'personal-hub-sports-v2', sportsEditor:Boolean(config.editSports), metadata: library.mode, feedReady: library.mode === 'tmdb', storage: config.storageMode };
+    return { status: 'ok', version: '0.7.0', studio:Boolean(config.studio), build: config.studio ? 'studio-rd-v10' : 'personal-hub-sports-v2', sportsEditor:Boolean(config.editSports), metadata: library.mode, feedReady: library.mode === 'tmdb', storage: config.storageMode };
   });
   app.get('/', async (_request, reply) => reply.redirect('/configure'));
   app.get('/configure', async (_request, reply) => reply.type('text/html').send(configureHtml));
@@ -236,7 +236,7 @@ export async function buildServer(db: PrismaClient, config: Config, providedMeta
     const profile=await authenticate(request.headers.authorization);
     if(config.hubProfileId && !ownsHub(profile)) throw httpError(403,'Owner only');
     const memory=process.memoryUsage();const cpu=process.cpuUsage();
-    return {build:config.studio?'studio-rd-v9':'personal-hub-sports-v2',uptimeSeconds:Math.round(process.uptime()),memory:{rssMb:Math.round(memory.rss/1048576),heapMb:Math.round(memory.heapUsed/1048576)},cpuSeconds:Math.round((cpu.user+cpu.system)/1e6),tmdb:tmdb?.stats(),stream:streams.stats(),warmer:warmer.stats(),...metrics.snapshot()};
+    return {build:config.studio?'studio-rd-v10':'personal-hub-sports-v2',uptimeSeconds:Math.round(process.uptime()),memory:{rssMb:Math.round(memory.rss/1048576),heapMb:Math.round(memory.heapUsed/1048576)},cpuSeconds:Math.round((cpu.user+cpu.system)/1e6),tmdb:tmdb?.stats(),stream:streams.stats(),warmer:warmer.stats(),...metrics.snapshot()};
   });
   app.put<{Body:{revision:number;rules:unknown}}>('/api/hub/rules', async request=>{
     const profile = await authenticate(request.headers.authorization);
@@ -271,7 +271,7 @@ export async function buildServer(db: PrismaClient, config: Config, providedMeta
     const profile = await authenticate(request.headers.authorization);
     const source=sports;
     if (!ownsHub(profile) || (!source && !channels.length)) throw httpError(404,'Sports not configured');
-    const [live,replays] = await Promise.all([source?.events(false).then(rows=>source.available(rows))??[],source?.events(true)??[]]);
+    const [live,replays] = await Promise.all([source?.directory(false)??[],source?.directory(true)??[]]);
     return { ...(source?.stats()??{sources:[],blockedHosts:[]}), live:[...live.map(e=>source!.preview(e)),...liveChannels()], replays:replays.map(e=>source!.preview(e)) };
   });
   app.get('/api/hub', async request => {
@@ -321,7 +321,10 @@ export async function buildServer(db: PrismaClient, config: Config, providedMeta
 
   app.get('/manifest.json', async () => createManifest(false));
   app.get<{ Params: { token: string } }>('/:token/manifest.json', async request => {
-    const profile=await fromPath(request.params.token);warmer.touch(profile);return configuredManifest(profile);
+    const profile=await fromPath(request.params.token);
+    warmer.touch(profile);
+    if(ownsHub(profile) && config.homeWarm!==false && !config.demoMode) sports?.warm();
+    return configuredManifest(profile);
   });
   // Use the raw extra segment: Fastify has already percent-decoded params,
   // which would turn encoded ampersands/plus signs in film names into delimiters.
@@ -336,12 +339,8 @@ export async function buildServer(db: PrismaClient, config: Config, providedMeta
       const manualOnly=config.studio && query.genre==='Kênh riêng';
       if (query.search || (query.genre && !byProvider && !manualOnly && !sportGroups.includes(query.genre))) throw httpError(400,'Invalid sport');
       const replay=params.id==='pf-sports-replay';
-      const events = manualOnly ? [] : await source?.events(replay)??[];
-      const matching = events.filter(e=>byProvider?source!.preview(e).providers.includes(byProvider):!query.genre || e.group===query.genre);
-      // Stremio skip counts returned cards, not rejected directory entries.
-      const visible = source && !replay && config.studio
-        ? await source.available(matching.slice(0,Math.min(120,query.skip+30)),byProvider)
-        : matching;
+      const events = manualOnly ? [] : await source?.directory(replay,byProvider?undefined:query.genre,byProvider)??[];
+      const visible = events.filter(e=>byProvider?source!.preview(e).providers.includes(byProvider):!query.genre || e.group===query.genre);
       const entries = visible.slice(query.skip,query.skip+30).map(e=>source!.preview(e));
       const manual = config.studio && !replay ? liveChannels().filter(c=>manualOnly || !query.genre || c.description.endsWith(' · '+query.genre)) : [];
       return {metas:[...entries,...manual.slice(Math.max(0,query.skip-visible.length))].slice(0,30),cacheMaxAge:0};
@@ -373,7 +372,7 @@ export async function buildServer(db: PrismaClient, config: Config, providedMeta
       failed=false;return catalog;
     } finally {
       const elapsed=performance.now()-started;
-      const label=request.params.extra?'catalog.filtered_or_scroll':'catalog.home';
+      const label=request.params.type==='tv'?'catalog.tv':request.params.extra?'catalog.filtered_or_scroll':'catalog.home';
       metrics.record(label,elapsed,failed);
       reply.header('Server-Timing', `catalog;dur=${elapsed.toFixed(1)}`);
     }
@@ -443,12 +442,35 @@ export async function buildServer(db: PrismaClient, config: Config, providedMeta
     let success=false;
     try {
       // Cinemeta accepts the IMDb ID directly. Avoid a serial TMDB lookup and SDK manifest rebuild.
-      const result = type==='series' && metadata.series
-        ? {meta:await metadata.series(id),cacheMaxAge:900}
-        : await withPriority('interactive',()=>createAddon(profile,feed,metadata).get('meta',type,id));
+      // Overlap the opt-in source search with metadata, never with Home.
+      if (type==='movie' && ownsHub(profile) && streams.enabled) {
+        void prefetch.movie(streams,id,async()=>(await settings(profile.id)).rules);
+      }
+      const result = await withPriority('interactive',async()=>{
+        if (type==='series' && metadata.series) return {meta:await metadata.series(id),cacheMaxAge:900};
+        if (type==='movie' && metadata.movie) {
+          const remote=metadata.movie(id);
+          const local=store.title(id,type,feedPreferences(profile).region).catch(()=>undefined);
+          // A poster already shown on Home has enough data to open the detail
+          // page. Let slow Cinemeta finish populating the richer cache in RAM.
+          let timer:ReturnType<typeof setTimeout>|undefined;
+          const meta=await Promise.race([remote,new Promise<null>(resolve=>{
+            timer=setTimeout(()=>resolve(null),350);
+          })]).finally(()=>clearTimeout(timer));
+          if (meta) return {meta,cacheMaxAge:3600};
+          const title=await local;
+          if (title?.type==='movie' && title.id===id && Array.isArray(title.genres)) {
+            metrics.increment('movie.local_preview');
+            return {meta:{...toMetaPreview(title),releaseInfo:String(title.year)},cacheMaxAge:0};
+          }
+          const late=await remote;
+          if (late) return {meta:late,cacheMaxAge:3600};
+        }
+        return createAddon(profile,feed,metadata).get('meta',type,id);
+      });
       if (!result.meta) return {meta:null,cacheMaxAge:0};
       success=true;
-      if (type==='series' && ownsHub(profile) && streams.enabled) {
+      if (type==='series' && ownsHub(profile) && streams.enabled && 'videos' in result.meta) {
         void prefetch.start(streams,result.meta,async()=>(await settings(profile.id)).rules,async()=>{
           const rows=await db.watchedVideo.findMany({where:{userId:profile.id,mediaId:id},select:{videoId:true}});
           return rows.map(row=>row.videoId);

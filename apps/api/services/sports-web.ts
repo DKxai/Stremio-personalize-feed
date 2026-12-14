@@ -92,6 +92,7 @@ type Row = {
 };
 type State = {
   publicReplays?: boolean;
+  publicLive?: boolean;
   revision: number;
   primaryEnabled: boolean;
   primaryGroups?: string[];
@@ -115,6 +116,7 @@ function normalize(input: State, current: State): State {
     !Array.isArray(input.rows) ||
     input.rows.length > 108 ||
     typeof input.primaryEnabled !== 'boolean' ||
+    (input.publicLive !== undefined && typeof input.publicLive !== 'boolean') ||
     (input.publicReplays !== undefined && typeof input.publicReplays !== 'boolean')
   )
     throw Error();
@@ -188,6 +190,7 @@ function normalize(input: State, current: State): State {
   addons(rows);
   return {
     revision: current.revision + 1,
+    publicLive: input.publicLive ?? current.publicLive,
     publicReplays: input.publicReplays ?? current.publicReplays,
     primaryEnabled: input.primaryEnabled,
     primaryGroups: checkedGroups(input.primaryGroups),
@@ -208,9 +211,10 @@ export function webSports(state: State) {
   const active = state.rows.filter((r) => r.enabled);
   const sources = addons(active);
   const host = 'stremverse1.alwaysdata.net';
-  if (state.publicReplays && !state.rows.some(row => row.group === 'addon' && new URL(row.url).hostname === host)) {
-    sources.push({ name: 'StremVerse Replay', manifest: 'https://' + host + '/manifest.json',
-      type: 'tv', live: 'off', replay: 'stremverse_replays', origins: [] });
+  if ((state.publicLive || state.publicReplays) && !state.rows.some(row => row.group === 'addon' && new URL(row.url).hostname === host)) {
+    sources.push({ name: state.publicLive ? 'StremVerse' : 'StremVerse Replay', manifest: 'https://' + host + '/manifest.json',
+      type: 'tv', live: state.publicLive ? 'stremverse_live_events' : 'off',
+      replay: state.publicReplays ? 'auto' : undefined, origins: [] });
   }
   const channels: Channel[] = active
     .filter((r) => r.group !== 'addon')
@@ -271,6 +275,8 @@ export async function sportsEditor(
   };
   if (saved) state = JSON.parse(open(saved.ciphertext, secret));
   state.publicReplays ??= process.env.STUDIO_PUBLIC_REPLAYS !== 'false';
+  state.publicLive ??= process.env.STUDIO_PUBLIC_LIVE === undefined
+    ? state.publicReplays : process.env.STUDIO_PUBLIC_LIVE === 'true';
   apply(webSports(state));
   const view = () => ({
     ...state,

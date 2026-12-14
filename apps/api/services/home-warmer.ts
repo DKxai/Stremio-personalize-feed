@@ -26,10 +26,10 @@ export class HomeWarmer {
         this.firstRowTimer=undefined;
         this.nextEarlyWarm=Date.now()+5000;
         void this.tick(this.owner);
-      },750);
+      },250);
       this.firstRowTimer.unref();
     }
-    this.timer=setInterval(()=>{void this.tick();},30_000);
+    this.timer=setInterval(()=>{void this.tick();},10_000);
     this.timer.unref();
   }
   touch(profile:Profile) {
@@ -89,6 +89,6 @@ export class HomeWarmer {
     }).finally(()=>{this.pending=undefined;});
     return this.pending;
   }
-  stats(){return {enabled:this.enabled,activeProfiles:this.active.size,running:Boolean(this.pending),intervalSeconds:30};}
+  stats(){return {enabled:this.enabled,activeProfiles:this.active.size,running:Boolean(this.pending),intervalSeconds:10};}
   async close(){this.closed=true;if(this.timer)clearInterval(this.timer);if(this.firstRowTimer)clearTimeout(this.firstRowTimer);await this.pending;}
 }
