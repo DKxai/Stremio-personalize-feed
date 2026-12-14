@@ -17,7 +17,7 @@ Studio là bản tự vận hành dựa trên mã nguồn AIOStreams 2.39.0. M�
 
 ## Chạy trên Botkeep
 
-Xem [hướng dẫn triển khai Botkeep](../README.md). Đối với Docker hoặc bản native, dùng [checkout mã nguồn đầy đủ](https://github.com/DKxai/Stremio-personalize-feed/blob/0b3757efbcfa3485558c7e1fe86f193a37a278d0/docs/STUDIO.md).
+Xem [hướng dẫn triển khai Botkeep](../README.md). Đối với Docker hoặc bản native, dùng [checkout mã nguồn đầy đủ](https://github.com/DKxai/Stremio-personalize-feed/blob/ea951367fda7ea7ca8b1341a508e30dae0127b68/docs/STUDIO.md).
 
 ## Chọn Real-Debrid hoặc TorBox
 
@@ -31,7 +31,7 @@ Giữ kín khóa và URL cài đặt. Khi tìm hoặc phát nguồn, Studio có 
 
 ## Tốc độ Real-Debrid
 
-Bản `studio-rd-v10` kiểm tra các nguồn trong lúc lấy thông tin phim. Khi nhiều addon cùng trả về một mã torrent, Studio dùng chung yêu cầu kiểm tra đang chạy cho cùng tài khoản RD, máy chủ StremThru, địa chỉ IP và tập phim. Kết quả vẫn qua bộ lọc tập và chất lượng.
+Bản `studio-rd-v10.1` kiểm tra các nguồn trong lúc lấy thông tin phim. Khi nhiều addon cùng trả về một mã torrent, Studio dùng chung yêu cầu kiểm tra đang chạy cho cùng tài khoản RD, máy chủ StremThru, địa chỉ IP và tập phim. Kết quả vẫn qua bộ lọc tập và chất lượng.
 
 Trong **Services → Accounts → Tốc độ Real-Debrid**, bạn có thể chỉnh các tùy chọn rồi bấm **Lưu thay đổi**.
 
@@ -45,6 +45,8 @@ Trong **Services → Accounts → Tốc độ Real-Debrid**, bạn có thể ch�
 
 V10 nhớ đích chuyển hướng RD đã thành công tối đa 5 phút cho cùng đường dẫn và IP, kể cả khi đã chuyển sang nguồn dự phòng. Chỉ dùng RAM, tối đa 128 mục. Với chuỗi dự phòng, Studio còn nhớ số thứ tự nguồn đã chọn tối đa 4 giờ để lấy lại đúng tệp khi tua đến giữa phim. Bỏ qua proxy, torrent riêng, Cache & Play, tự xóa và yêu cầu thiếu IP. Khi trình phát gửi lại GET kèm Range, Studio dùng mã 307 cho cùng tệp. HEAD chỉ dùng kết quả có sẵn. Studio không tải các đoạn video thay cho máy khách.
 
+Khi dùng proxy tích hợp, Studio hủy lượt đọc cũ nếu trình phát bỏ kết nối trong lúc chờ CDN. Lượt tua mới vẫn nhận `Range` và phản hồi `206` từ CDN.
+
 Trong log Botkeep tìm `Studio playback`. Trường `ms` tính tới lúc trả chuyển hướng, `stage` gồm `resolve` (nguồn chọn), `backup` (dự phòng), `reuse` (dùng lại) và `unavailable` (không có link). `range` cho biết máy khách yêu cầu một đoạn, kể cả khi mở lần đầu. Khi trình phát truy cập thẳng CDN, tua có thể không tạo log Studio. Nếu chuyển hướng nhanh nhưng hình lên chậm, so sánh cùng tệp trong trình phát khác và thử bản 4K WEB-DL bitrate thấp hơn. Không gửi URL phát hoặc khóa tài khoản.
 
 Để thử cấu hình phim, có thể chọn **Torrentio**, **Comet**, **MediaFusion** trong Service Wrap. Bật giới hạn nguồn đã có sẵn và giữ 2160p đứng trước 1080p. Chỉ bật catalog ở nơi cần thiết. Dùng tính năng này với nội dung bạn có quyền truy cập. Nguồn qua Service Wrap phụ thuộc máy chủ StremThru đã cấu hình. Tắt riêng addon Torz không tắt dịch vụ StremThru.
@@ -55,7 +57,7 @@ Trong log Botkeep tìm `Studio playback`. Trường `ms` tính tới lúc trả 
 
 1. Đăng nhập quản trị tại `/stremio/configure`. Chọn sở thích và khu vực trong **Dành cho bạn**. Lưu cấu hình TorBox, add-on và thứ tự chất lượng trong Studio.
 2. Mở **Stremio** hoặc **Catalogs** trong Studio. Khi có một cấu hình duy nhất, Studio tự gắn catalog khi quản trị viên tạo, mở hoặc lưu hồ sơ. Nếu hồ sơ đã được lưu vào tài khoản quản trị, Studio có thể khôi phục ngay lúc khởi động. Khi có nhiều hồ sơ, chọn **Dùng hồ sơ này cho catalog cá nhân** trên hồ sơ riêng. Mỗi lần chỉ một hồ sơ có quyền đọc thư viện. Lựa chọn tắt được giữ sau khi khởi động lại.
-3. Kiểm tra dòng **Đã xác minh … catalog trong manifest Studio**, chọn **Đồng bộ bản gộp** trên đúng tài khoản rồi đóng và mở lại Stremio. Nếu đang dùng bộ tách, vào **Linked accounts → Gộp lại nguồn** trước. Nếu cài thủ công, dùng **Cài bản gộp V10**. Không cần cài thêm Personal Feed. Giữ kín URL cài đặt. Kiểm tra trường `build` tại `/health` có giá trị `studio-rd-v10`.
+3. Kiểm tra dòng **Đã xác minh … catalog trong manifest Studio**, chọn **Đồng bộ bản gộp** trên đúng tài khoản rồi đóng và mở lại Stremio. Nếu đang dùng bộ tách, vào **Linked accounts → Gộp lại nguồn** trước. Nếu cài thủ công, dùng **Cài bản gộp V10**. Không cần cài thêm Personal Feed. Giữ kín URL cài đặt. Kiểm tra trường `build` tại `/health` có giá trị `studio-rd-v10.1`.
 4. Dùng **Tự đồng bộ Studio khi lưu** nếu muốn cập nhật manifest trên tài khoản cho phép tự đồng bộ. Mỗi lần chuyển hồ sơ cá nhân, thêm hoặc đổi tên nguồn thể thao, hãy đồng bộ lại để danh sách bộ lọc của Stremio phản ánh thay đổi. Nội dung catalog và các luồng thay đổi ở lần tải tiếp theo.
 5. **Phim chiếu rạp** dùng TMDB và khu vực đã chọn để tìm phim phát hành tại rạp trong 6 tuần qua, kể cả tái chiếu. Đây là thông tin phát hành.
 
