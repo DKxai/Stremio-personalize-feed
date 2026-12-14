@@ -1137,6 +1137,7 @@ export const UserDataSchema = z.object({
 
   autoRemoveDownloads: z.boolean().optional(),
   checkOwned: z.boolean().optional().default(true),
+  rdSearchAhead: z.boolean().optional(),
   rdQuickPlay: z.boolean().optional(),
   rdSkipOwnership: z.boolean().optional(),
   failover: z

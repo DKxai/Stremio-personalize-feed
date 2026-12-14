@@ -12,17 +12,12 @@ import { trackResource } from '../../middlewares/analytics.js';
 import { stremioStreamRateLimiter } from '../../middlewares/ratelimit.js';
 import { subBatches } from '@aiostreams/core';
 import { setImmediate } from 'node:timers/promises';
-import { pipeSnapshots, snapshotPool } from './snapshots.js';
+import { pipeSnapshots } from './snapshots.js';
 import { warmSubtitles } from './subtitle.js';
-import { collect, progressivePage, type LiveRow } from './progressive.js';
+import { progressivePage } from './progressive.js';
+import { merged, mergedEnabled } from './merged.js';
 
 const router: Router = Router();
-const searches = snapshotPool<{ rows: LiveRow[]; result: AIOStreamResponse }>(
-  32,
-  30000,
-  90000
-);
-
 const logger = createLogger('server');
 
 router.use(trackResource('stream'));
@@ -88,27 +83,20 @@ router.get(
         req.accepts('application/json', 'application/x-ndjson') ===
         'application/x-ndjson';
       const instant =
-        process.env.PERSONAL_HUB_EMBEDDED === 'true' &&
-        process.env.STUDIO_MERGED_MODE !== 'complete' &&
+        mergedEnabled(user) &&
         !provideStreamData &&
-        // Dynamic exit rules (e.g. waiting for two cached 4K links) start
-        // providers in parallel. Publish before that threshold and keep the
-        // remaining results. Explicit conditional groups still need their scheduler.
-        (user.dynamicAddonFetching?.enabled ||
-          user.groups?.enabled === false ||
-          !user.groups?.groupings?.length) &&
         ['movie', 'series', 'anime'].includes(type);
       if (interactive || instant) {
-        const job = searches([user, type, id], (publish) =>
-          collect(
-            user,
-            type,
-            id,
-            false,
-            () => {},
-            (rows, result) => publish({ rows, result })
-          )
-        );
+        const job = merged(user, type, id);
+        if (user.rdQuickPlay) {
+          void job
+            .read((v) => v.rows.length > 0)
+            .then((value) => {
+              if (value?.deferred)
+                createRdStarter(user, type, id)?.(value.deferred);
+            })
+            .catch(() => {});
+        }
         if (interactive) {
           pipeSnapshots(res, job, ({ rows }) => ({ streams: rows }));
           return;

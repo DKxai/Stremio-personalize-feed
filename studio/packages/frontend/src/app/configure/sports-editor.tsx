@@ -80,6 +80,7 @@ type Row = {
 };
 type Settings = {
   publicReplays?: boolean;
+  publicLive?: boolean;
   revision: number;
   rows: Row[];
   primaryEnabled: boolean;
@@ -611,6 +612,14 @@ export function SportsEditor({ onSaved }: { onSaved: () => void }) {
             <summary className="cursor-pointer py-2">
               Nguồn tích hợp · Live và Replay
             </summary>
+            <label className="mb-3 flex gap-2">
+              <input
+                type="checkbox"
+                checked={!!data.publicLive}
+                onChange={(e) => patch({ publicLive: e.target.checked })}
+              />
+              StremVerse Live · lấy lịch sự kiện công khai
+            </label>
             <label className="mb-3 flex gap-2">
               <input
                 type="checkbox"

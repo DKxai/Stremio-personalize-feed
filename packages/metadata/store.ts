@@ -61,6 +61,7 @@ export class MetadataStore {
     await this.pruneCache('catalog:', 150);
     await this.pruneCache('home:', 200);
     await this.pruneCache('episodes:', 48);
+    await this.pruneCache('movie:', 80);
     const titles = await this.db.movieMetadata.findMany({ select: { key: true }, orderBy: { updatedAt: 'desc' }, skip: 2000 });
     for (let i = 0; i < titles.length; i += 200) await this.db.movieMetadata.deleteMany({ where: { key: { in: titles.slice(i, i + 200).map(r => r.key) } } });
   }

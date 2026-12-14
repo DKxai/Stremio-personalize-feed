@@ -380,7 +380,7 @@ export class FeedService {
       view.country ? code === view.country : ['GB', 'JP', 'KR', 'CN'].includes(code))) && (!theme || [...title.genres, ...title.keywords].some(value => theme.test(value)))
       && (!window || inReleaseWindow(latestRelease(title, today), ...window, today));
     const slicedRows=new Set<CatalogId>(['recommended','anime','gems','because','top','genres','lang-ko','lang-en','lang-ja','lang-zh','korean','japanese','chinese','animation','tv-shows','gameshow','anime-completed','anime-gems','donghua']);
-    const quick = Boolean(this.library.homeCandidates && !query.genre && ['recommended', 'anime', 'gems', 'lang-ko', 'lang-en', 'lang-ja', 'lang-zh', 'korean', 'japanese', 'chinese'].includes(id));
+    const quick = Boolean(this.library.homeCandidates && !query.genre && ['recommended', 'anime', 'gems', 'recent', 'trending', 'anime-season', 'anime-episodes', 'lang-ko', 'lang-en', 'lang-ja', 'lang-zh', 'korean', 'japanese', 'chinese'].includes(id));
     return this.paginate(key, query.skip, DISCOVERY_PAGE_SIZE, async state => {
       if (quick && state.nextPage === 0) {
         const [batch, signals] = await Promise.all([

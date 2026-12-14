@@ -323,6 +323,18 @@ export function PersonalDebrid() {
             Mục Library vẫn chạy riêng.
           </p>
           <Switch
+            label="Tìm trước khi mở phim lẻ"
+            side="right"
+            value={!!userData.rdSearchAhead}
+            onValueChange={(rdSearchAhead) =>
+              setUserData((prev) => ({ ...prev, rdSearchAhead }))
+            }
+          />
+          <p className="text-sm leading-relaxed text-gray-400">
+            Bản gộp tìm nguồn khi mở chi tiết phim. Có thể tốn lượt tra cứu.
+            Việc chuẩn bị liên kết RD chỉ bắt đầu khi mở danh sách nguồn.
+          </p>
+          <Switch
             label="Chuẩn bị nguồn đầu tiên"
             side="right"
             value={!!userData.rdQuickPlay}

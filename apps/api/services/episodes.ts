@@ -20,6 +20,18 @@ export class EpisodePrefetch {
   private nextAllowed=0;
   private running=false;
   constructor(private metrics:PerformanceMetrics) {}
+  async movie(router:StreamRouter,id:string,settings:()=>Promise<Rules>) {
+    if (this.running || Date.now()<this.nextAllowed || !router.enabled) return;
+    this.running=true;
+    try {
+      const rules=await settings();
+      if (!rules.prefetch) return;
+      this.nextAllowed=Date.now()+10_000;
+      const results=await router.get('movie',id,rules);
+      this.metrics.increment(results.length?'movie.prefetched':'movie.empty');
+    } catch { this.metrics.increment('movie.prefetch_error'); }
+    finally { this.running=false; }
+  }
   async start(router:StreamRouter,meta:MetaDetail,settings:()=>Promise<Rules>,history:()=>Promise<string[]>) {
     if (this.running || Date.now()<this.nextAllowed || !router.enabled || !meta.videos?.length) return;
     this.running=true;

@@ -122,3 +122,15 @@ test('local Studio resolves an alias once and only to the original episode',asyn
     assert.equal(calls,location===path?2:1);
   }
 });
+
+test('Studio diagnostics never count as a video or suppress a fallback tier',async()=>{
+  const sources=parseSources('[{"id":"backup","name":"Backup","tier":2,"manifest":"https://backup.example/manifest.json"}]');
+  const router=new StreamRouter(sources,'https://studio.example/manifest.json',3000,async input=>{
+    if (String(input).includes('studio.example')) return Response.json({streams:[
+      {streamData:{type:'error'}},{externalUrl:'https://github.com/Viren070/AIOStreams'},
+      {streamData:{type:'statistic'}},{url:'https://addon.example/configure'},
+    ]});
+    return Response.json({streams:[{name:'Backup',url:'https://media.example/video'}]});
+  });
+  assert.equal((await router.get('movie','tt1234567',defaults))[0]?.name,'Backup');
+});

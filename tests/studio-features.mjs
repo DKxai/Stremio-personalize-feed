@@ -767,3 +767,45 @@ test(
     );
   },
 );
+
+test('V10 movie search overlaps metadata, defers playback, and reuses only an identical request', async () => {
+  const { createMergedSearch } = await import('../studio/packages/server/dist/routes/stremio/merged.js');
+  const before = process.env.PERSONAL_HUB_EMBEDDED;
+  process.env.PERSONAL_HUB_EMBEDDED = 'true';
+  try {
+    const gate = Promise.withResolvers();
+    const requests = [];
+    const { warmMovie, merged } = createMergedSearch(async (user, type, id, _, __, send) => {
+      requests.push([user.rdQuickPlay, type, id]);
+      await gate.promise;
+      send([{ title: 'Test' }], { streams: [{ name: 'Test' }] }, { id: 'first' });
+    });
+    const id = 'tt1234567';
+    const user = { uuid: 'owner', ip: '192.0.2.1', rdQuickPlay: true, rdSearchAhead: true,
+      services: [{ id: 'realdebrid', enabled: true }] };
+    warmMovie({ ...user, rdSearchAhead: false }, id);
+    warmMovie({ ...user, services: [] }, id);
+    warmMovie({ ...user, groups: { enabled: true, groupings: [{}] } }, id);
+    warmMovie(user, id + ':1:2');
+    await Promise.resolve();
+    assert.equal(requests.length, 0);
+    warmMovie(user, id);
+    warmMovie(user, 'tt7654321');
+    await Promise.resolve();
+    assert.deepEqual(requests, [[false, 'movie', id]]);
+    assert.equal(user.rdQuickPlay, true);
+    const job = merged(structuredClone(user), 'movie', id);
+    gate.resolve();
+    assert.equal((await job.read(() => true)).deferred.id, 'first');
+    assert.equal(merged(user, 'movie', id), job);
+    assert.equal(requests.length, 1);
+    for (const other of [{ ...user, ip: '192.0.2.2' }, { ...user, uuid: 'other' }]) {
+      assert.notEqual(merged(other, 'movie', id), job);
+    }
+    await Promise.resolve();
+    assert.equal(requests.length, 3);
+  } finally {
+    if (before === undefined) delete process.env.PERSONAL_HUB_EMBEDDED;
+    else process.env.PERSONAL_HUB_EMBEDDED = before;
+  }
+});

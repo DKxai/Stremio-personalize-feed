@@ -1,6 +1,6 @@
 # Personal Hub Studio
 
-Modified on 2026-12-12 for [DKxai/Stremio-personalize-feed](https://github.com/DKxai/Stremio-personalize-feed).
+Modified on 2026-12-14 for [DKxai/Stremio-personalize-feed](https://github.com/DKxai/Stremio-personalize-feed).
 
 The combined Studio service is distributed under the [GNU Affero General Public License version 3](LICENSE). The configurator includes a Source link. Keep it pointed at the corresponding source for the deployed version, including any local modifications. Existing upstream copyright and license notices apply.
 

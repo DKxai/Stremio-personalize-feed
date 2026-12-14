@@ -41,11 +41,13 @@ type Sports = {
     candidates: number;
     verified: number;
     failed: boolean;
+    setupRequired: boolean;
     replayCount: number;
     replayFailed: boolean;
   }[];
   live: Film[];
   replays: Film[];
+  refreshing?: boolean;
   blockedHosts: string[];
   failed: boolean;
   setupRequired: boolean;
@@ -245,6 +247,7 @@ export function PersonalFeed({
     }
     return api<{ metas: Film[] }>(token, url, 'GET', undefined, signal);
   };
+  const previousPage = useRef('');
   const pageSize = !query && ['saved', 'watched'].includes(row) ? 100 : 30;
   useEffect(() => {
     if (!token) return;
@@ -252,9 +255,13 @@ export function PersonalFeed({
     setError('');
     generation.current++;
     setBusy(true);
-    setFilms([]);
-    setMore(false);
-    async function load() {
+    if (previousPage.current !== path) {
+      previousPage.current = path;
+      setFilms([]);
+      setMore(false);
+    }
+    let refresh: ReturnType<typeof setTimeout> | undefined;
+    async function load(attempt = 0) {
       const read = <T,>(url: string) =>
         api<T>(token, url, 'GET', undefined, ac.signal);
       if (view === 'feed') {
@@ -283,9 +290,16 @@ export function PersonalFeed({
       } else if (view === 'monitor')
         setTimings(await read<Timings>('/api/performance'));
       else if (connected) {
-        setSports(undefined);
         const data = await read<Sports>('/api/hub/sports');
-        if (!ac.signal.aborted) setSports(data);
+        if (ac.signal.aborted) return;
+        setSports(data);
+        if (data.refreshing && attempt < 4) {
+          refresh = setTimeout(() => {
+            load(attempt + 1).catch((err) => {
+              if (!ac.signal.aborted) setError(message(err));
+            });
+          }, 1400);
+        }
       }
     }
     load()
@@ -296,6 +310,7 @@ export function PersonalFeed({
         if (!ac.signal.aborted) setBusy(false);
       });
     return () => {
+      clearTimeout(refresh);
       generation.current++;
       ac.abort();
     };
@@ -791,17 +806,19 @@ export function PersonalFeed({
                     {source.name} ·{' '}
                     {source.failed
                       ? 'Lỗi Live'
-                      : source.verified +
-                        ' / ' +
-                        source.candidates +
-                        ' trận có nguồn'}{' '}
+                      : source.candidates + ' sự kiện'}{' '}
                     ·{' '}
                     {source.replayFailed
                       ? 'Lỗi Replay'
                       : source.replayCount + ' replay'}
+                    {source.setupRequired ? ' · Kiểm tra manifest cá nhân' : ''}
                   </span>
                 ))}
               </div>
+              <p className="text-sm text-gray-400">
+                Lịch Live do add-on cung cấp. Chọn sự kiện để tải nguồn phát.
+                {sports.refreshing && ' Đang tải thêm…'}
+              </p>
               {sports.failed && <p>Không tải được lịch live.</p>}
               {sports.setupRequired && (
                 <p>

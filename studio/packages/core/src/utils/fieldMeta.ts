@@ -257,6 +257,7 @@ export const FIELD_META: Omit<Record<keyof UserData, FieldMeta>, IgnoredKeys> = 
   profiles: { label: 'Profiles', group: 'misc', type: 'list', identityKey: 'id', page: 'profiles', keywords: ['users', 'household', 'pin', 'trackers'], ignoreForParentConfig: true },
   autoRemoveDownloads: { label: 'Auto Remove Downloads', group: 'misc', type: 'scalar', page: 'services' },
   checkOwned: { label: 'Check Owned', group: 'misc', type: 'scalar', page: 'services' },
+  rdSearchAhead: { label: 'Tìm trước khi mở phim lẻ', group: 'misc', type: 'scalar', page: 'services' },
   rdSkipOwnership: { label: 'Tìm nguồn nhanh RD', group: 'misc', type: 'scalar', page: 'services' },
   rdQuickPlay: { label: 'Chuẩn bị nguồn RD đầu tiên', group: 'misc', type: 'scalar', page: 'services' },
 

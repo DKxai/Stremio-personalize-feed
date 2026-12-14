@@ -21,10 +21,7 @@ export type TMDBIdType = 'imdb_id' | 'tmdb_id' | 'tvdb_id';
 const API_BASE_URL = 'https://api.themoviedb.org/3';
 const FIND_BY_ID_PATH = '/find';
 const MOVIE_DETAILS_PATH = '/movie';
-const MOVIE_TRANSLATIONS_PATH = (id: string) => `/movie/${id}/translations`;
 const TV_DETAILS_PATH = '/tv';
-const TV_TRANSLATIONS_PATH = (id: string) => `/tv/${id}/translations`;
-const ALTERNATIVE_TITLES_PATH = '/alternative_titles';
 
 // Cache TTLs in seconds
 const ID_CACHE_TTL = 30 * 24 * 60 * 60; // 30 days
@@ -72,39 +69,40 @@ const TVDetailsSchema = z.object({
   genres: z.array(GenreSchema).optional(),
 });
 
-const MovieAlternativeTitlesSchema = z.object({
-  titles: z.array(
-    z.object({
-      title: z.string(),
-      iso_3166_1: z.string(),
-    })
-  ),
+const TranslationSchema = z.object({
+  iso_639_1: z.string().optional(),
+  data: z.object({ title: z.string().nullish(), name: z.string().nullish() }),
 });
 
-const TVAlternativeTitlesSchema = z.object({
-  results: z.array(
-    z.object({
-      title: z.string(),
-      iso_3166_1: z.string(),
-    })
-  ),
-});
-
-const TranslationsSchema = z.object({
-  id: z.number(),
-  translations: z.array(
-    z.object({
-      iso_3166_1: z.string(),
-      iso_639_1: z.string(),
-      name: z.string(),
-      english_name: z.string(),
-      data: z.object({
-        title: z.string().optional(),
-        name: z.string().optional(),
-      }),
-    })
-  ),
-});
+// One malformed translation must not discard a film's original name and
+// every other alias. Both resources can be appended to the details response.
+export function tmdbAliases(details: unknown, mediaType: string): MetadataTitle[] {
+  const data = z.object({
+    alternative_titles: z.record(z.string(), z.unknown()).optional().catch(undefined),
+    translations: z.object({ translations: z.array(z.unknown()) }).optional().catch(undefined),
+  }).safeParse(details);
+  if (!data.success) return [];
+  const alternatives = data.data.alternative_titles?.[mediaType === 'movie' ? 'titles' : 'results'];
+  const titles: MetadataTitle[] = [];
+  if (Array.isArray(alternatives)) {
+    for (const alt of alternatives) {
+      if (typeof alt?.title !== 'string' || !alt.title.trim()) continue;
+      titles.push({
+        title: alt.title.trim(),
+        language: typeof alt.iso_3166_1 === 'string'
+          ? iso31661ToIso6391(alt.iso_3166_1) || undefined : undefined,
+      });
+    }
+  }
+  for (const entry of data.data.translations?.translations ?? []) {
+    const translation = TranslationSchema.safeParse(entry);
+    if (!translation.success) continue;
+    const { data: text, iso_639_1: language } = translation.data;
+    const title = text.title?.trim() || text.name?.trim();
+    if (title) titles.push({ title, language });
+  }
+  return titles;
+}
 
 const FindResultsSchema = z.object({
   movie_results: z.array(
@@ -400,69 +398,6 @@ export class TMDBMetadata {
     return date.getFullYear().toString();
   }
 
-  private async fetchAlternativeTitles(
-    url: URL,
-    mediaType: string
-  ): Promise<MetadataTitle[]> {
-    const response = await makeRequest(url.toString(), {
-      timeout: 5000,
-      headers: this.getHeaders(),
-    });
-
-    if (!response.ok) {
-      throw new Error(
-        `Failed to fetch alternative titles: ${response.statusText}`
-      );
-    }
-
-    const json = await response.json();
-
-    if (mediaType === 'movie') {
-      const data = MovieAlternativeTitlesSchema.parse(json);
-      return data.titles
-        .filter((t) => t.title)
-        .map((title) => ({
-          title: title.title,
-          language: iso31661ToIso6391(title.iso_3166_1) || undefined,
-        }));
-    } else {
-      const data = TVAlternativeTitlesSchema.parse(json);
-      return data.results
-        .filter((t) => t.title)
-        .map((title) => ({
-          title: title.title,
-          language: iso31661ToIso6391(title.iso_3166_1) || undefined,
-        }));
-    }
-  }
-
-  private async fetchTranslatedTitles(
-    url: URL,
-    mediaType: string
-  ): Promise<MetadataTitle[]> {
-    const response = await makeRequest(url.toString(), {
-      timeout: 5000,
-      headers: this.getHeaders(),
-    });
-
-    if (!response.ok) {
-      throw new Error(`Failed to fetch translations: ${response.statusText}`);
-    }
-
-    const json = await response.json();
-    const data = TranslationsSchema.parse(json);
-    return data.translations
-      .map((translation) => {
-        const title = translation.data.title || translation.data.name;
-        if (!title) return null;
-        return {
-          title,
-          language: translation.iso_639_1 || undefined,
-        } as MetadataTitle;
-      })
-      .filter((t): t is MetadataTitle => t !== null);
-  }
-
   public async getMetadata(parsedId: ParsedId): Promise<Metadata> {
     if (!['movie', 'series', 'anime'].includes(parsedId.mediaType)) {
       throw new Error(`Invalid media type: ${parsedId.mediaType}`);
@@ -474,7 +409,7 @@ export class TMDBMetadata {
     const tmdbId = await this.convertToTmdbId(parsedId);
 
     // Check cache first
-    const cacheKey = `${tmdbId}:${parsedId.mediaType}`;
+    const cacheKey = `v2:${tmdbId}:${parsedId.mediaType}`;
     const cachedMetadata = await TMDBMetadata.metadataCache.get(cacheKey);
     if (cachedMetadata) {
       if (
@@ -498,6 +433,7 @@ export class TMDBMetadata {
           : TV_DETAILS_PATH) +
         `/${tmdbId}`
     );
+    detailsUrl.searchParams.set('append_to_response', 'alternative_titles,translations');
     this.addSearchParams(detailsUrl);
     const detailsResponse = await makeRequest(detailsUrl.toString(), {
       timeout: 5000,
@@ -579,47 +515,10 @@ export class TMDBMetadata {
 
     const year = this.parseReleaseDate(releaseDate);
 
-    // Fetch alternative titles and translations in parallel
-    const altTitlesUrl = new URL(
-      API_BASE_URL +
-        (parsedId.mediaType === 'movie'
-          ? MOVIE_DETAILS_PATH
-          : TV_DETAILS_PATH) +
-        `/${tmdbId}` +
-        ALTERNATIVE_TITLES_PATH
-    );
-    const translatedTitlesUrl = new URL(
-      API_BASE_URL +
-        (parsedId.mediaType === 'movie'
-          ? MOVIE_TRANSLATIONS_PATH(tmdbId)
-          : TV_TRANSLATIONS_PATH(tmdbId))
-    );
-    this.addSearchParams(altTitlesUrl);
-    this.addSearchParams(translatedTitlesUrl);
-
-    const [altTitlesResult, translationsResult] = await Promise.allSettled([
-      this.fetchAlternativeTitles(altTitlesUrl, parsedId.mediaType),
-      this.fetchTranslatedTitles(translatedTitlesUrl, parsedId.mediaType),
-    ]);
-
-    if (altTitlesResult.status === 'fulfilled') {
-      allTitles.push(...altTitlesResult.value);
+    if (!allTitles.some((t) => t.title === primaryTitle)) {
+      allTitles.push({ title: primaryTitle, language: 'en' });
     }
-
-    if (translationsResult.status === 'fulfilled') {
-      allTitles.push(...translationsResult.value);
-    }
-
-    // If both requests failed, we should throw an error
-    if (
-      altTitlesResult.status === 'rejected' &&
-      translationsResult.status === 'rejected'
-    ) {
-      throw new Error(
-        `Failed to fetch both alternative titles and translations: ${altTitlesResult.reason}, ${translationsResult.reason}`
-      );
-    }
-
+    allTitles.push(...tmdbAliases(detailsJson, parsedId.mediaType));
     const uniqueTitles = deduplicateTitles(allTitles, originalLanguage);
     const metadata: Metadata = {
       title: primaryTitle,

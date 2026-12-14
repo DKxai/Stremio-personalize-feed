@@ -50,7 +50,7 @@ router.get(
         .json(
           transformer.transformCatalog(
             await (
-              await new AIOStreams(req.userData).initialise()
+              await new AIOStreams(req.userData).initialise('catalog')
             ).getCatalog(type, id, extras),
             detailed
           )

@@ -6,6 +6,7 @@ import type { MetadataStore } from './store.js';
 import { PerformanceMetrics } from '../shared/performance.js';
 
 export type MetadataProvider = ((title: Title) => Promise<MetaDetail | null>) & {
+  movie?: (id:string) => Promise<MetaDetail|null>;
   series?: (id:string) => Promise<MetaDetail|null>;
 };
 interface Entry { meta:MetaDetail; fetched:number }
@@ -13,7 +14,7 @@ const fresh = 15*60_000, grace = 24*60*60_000;
 
 export function createCinemetaProvider(fetcher:typeof fetch=fetch, store?:Pick<MetadataStore,'read'|'write'>,
   metrics=new PerformanceMetrics(), now=Date.now): MetadataProvider {
-  const movies = new TtlCache<MetaDetail>(60,3_600_000);
+  const movies = new TtlCache<Entry>(60,grace);
   const episodes = new TtlCache<Entry>(32,grace);
   const pending = new Map<string,Promise<MetaDetail|null>>();
   const refreshing = new Map<string,Promise<MetaDetail|null>>();
@@ -74,21 +75,47 @@ export function createCinemetaProvider(fetcher:typeof fetch=fetch, store?:Pick<M
     pending.set(id,task);
     return task;
   }
-  const provider:MetadataProvider = title=>{
-    if (title.type==='series') return series(title.id);
-    const key='movie:'+title.id;
-    const cached=movies.get(key);
-    if (cached) return Promise.resolve(cached);
+  function refreshMovie(id:string) {
+    const key='movie:'+id;
+    const existing=refreshing.get(key);
+    if (existing) return existing;
+    if (retry.get(key)) return Promise.resolve(null);
+    const task=fetchMeta('movie',id).then(meta=>{
+      const entry={meta,fetched:now()};
+      if (JSON.stringify(entry).length<=250_000 && !meta.videos?.some(v=>v.streams?.length)) {
+        movies.set(id,entry);
+        void store?.write(key,entry,grace).catch(()=>{});
+      }
+      return meta;
+    }).catch(()=>{retry.set(key,true);metrics.increment('movie.unavailable');return null;})
+      .finally(()=>refreshing.delete(key));
+    refreshing.set(key,task);
+    return task;
+  }
+  function movie(id:string) {
+    if (!/^tt\d{7,10}$/.test(id)) return Promise.resolve(null);
+    const key='movie:'+id;
     const existing=pending.get(key);
     if (existing) return existing;
-    const task=fetchMeta('movie',title.id).then(meta=>{
-      movies.set(key,meta);
-      return meta;
-    }).catch(()=>({...toMetaPreview(title),genres:title.genres,releaseInfo:String(title.year)}))
-      .finally(()=>pending.delete(key));
+    const task=(async()=>{
+      const entry=movies.get(id) ?? await store?.read(key).catch(()=>undefined) as Entry|undefined;
+      if (entry?.meta?.type==='movie' && entry.meta.id===id && typeof entry.meta.name==='string' &&
+          Number.isFinite(entry.fetched) && now()>=entry.fetched && now()-entry.fetched<grace) {
+        movies.set(id,entry);
+        metrics.increment('movie.hit');
+        if (now()-entry.fetched>=3_600_000) void refreshMovie(id);
+        return entry.meta;
+      }
+      return refreshMovie(id);
+    })().finally(()=>pending.delete(key));
     pending.set(key,task);
     return task;
+  }
+  const provider:MetadataProvider = async title=>{
+    if (title.type==='series') return series(title.id);
+    return await movie(title.id) ?? {...toMetaPreview(title),genres:title.genres,releaseInfo:String(title.year)};
   };
+  provider.movie=movie;
   provider.series=series;
   return provider;
 }

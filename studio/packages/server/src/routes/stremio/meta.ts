@@ -6,6 +6,7 @@ import {
   StremioTransformer,
 } from '@aiostreams/core';
 
+import { warmMovie } from './merged.js';
 import { trackResource } from '../../middlewares/analytics.js';
 import { createResponse } from '../../utils/responses.js';
 
@@ -23,7 +24,11 @@ router.get(
   '/:type/:id.json',
   async (
     req: Request<MetaParams>,
-    res: Response<MetaResponse | ReturnType<typeof createResponse>>,
+    res: Response<
+      | MetaResponse
+      | { meta: null; cacheMaxAge: 0 }
+      | ReturnType<typeof createResponse>
+    >,
     next: NextFunction
   ) => {
     if (!req.userData) {
@@ -51,25 +56,70 @@ router.get(
         return;
       }
 
-      const aiostreams = new AIOStreams(req.userData);
-      await aiostreams.initialise('meta');
+      const user = req.userData;
+      const personal =
+        req.app.locals.hasPersonal?.(user.uuid) &&
+        ['movie', 'series'].includes(type) &&
+        /^tt[0-9]{7,10}$/.test(id);
+      if (personal && type === 'movie' && !res.locals.batch)
+        warmMovie(user, id);
 
-      const meta = await aiostreams.getMeta(type, id);
-      const streamContext = aiostreams.getStreamContext();
-
-      const transformed = await transformer.transformMeta(
-        meta,
-        streamContext?.toFormatterContext(),
-        {
-          provideStreamData: true,
+      const configured = async () => {
+        const engine = await new AIOStreams(user).initialise('meta');
+        const result = await engine.getMeta(type, id);
+        return transformer.transformMeta(
+          result,
+          engine.getStreamContext()?.toFormatterContext(),
+          { provideStreamData: true }
+        );
+      };
+      // Give the user's preferred metadata provider a head start. An unavailable
+      // provider must not hold the personal fallback behind its entire timeout.
+      const primary = configured();
+      if (personal) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const fallback = async () => {
+          const result = await req.app.locals.personalResource(
+            '/meta/' + type + '/' + id + '.json'
+          );
+          if (
+            result.status !== 200 ||
+            result.body?.meta?.id !== id ||
+            result.body.meta.type !== type
+          )
+            throw Error('Missing personal metadata');
+          return result.body as MetaResponse;
+        };
+        const delay = Promise.withResolvers<void>();
+        timer = setTimeout(delay.resolve, 300);
+        const preferred = primary
+          .then((value) => {
+            if (
+              !value?.meta ||
+              value.meta.id !== id ||
+              value.meta.type !== type
+            )
+              throw Error('Missing provider metadata');
+            return value;
+          })
+          .catch((error) => {
+            delay.resolve();
+            throw error;
+          });
+        try {
+          const result = await Promise.any([
+            preferred,
+            delay.promise.then(fallback),
+          ]);
+          res.status(200).json(result);
+        } catch {
+          res.status(200).json({ meta: null, cacheMaxAge: 0 });
+        } finally {
+          clearTimeout(timer);
         }
-      );
-      if (!transformed && req.app.locals.hasPersonal?.(req.userData.uuid) &&
-          ['movie','series'].includes(type) && /^tt[0-9]{7,10}$/.test(id)) {
-        const result=await req.app.locals.personalResource('/meta/'+type+'/'+id+'.json');
-        res.status(result.status).json(result.body);
         return;
       }
+      const transformed = await primary;
       if (!transformed) {
         res.status(404).json(
           createResponse({

@@ -106,7 +106,7 @@ export async function collect(
   id: string,
   provideStreamData: boolean,
   publish: (b: Batch, result: AIOStreamResponse) => void,
-  preview?: (rows: LiveRow[], result: AIOStreamResponse) => void
+  preview?: (rows: LiveRow[], result: AIOStreamResponse, best: ParsedStream) => void
 ) {
   const base = new AIOStreams(user);
   const prepareRD = createRdStarter(user, type, id);
@@ -196,7 +196,8 @@ export async function collect(
                         ? stream.url
                         : undefined,
                   })),
-                  result
+                  result,
+                  best[0]!
                 );
                 if (!published) prepareRD?.(best[0]);
                 published = true;

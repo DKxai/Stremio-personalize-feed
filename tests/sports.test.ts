@@ -215,3 +215,66 @@ test('public replay loads optional Motorsport even if All is empty, preserves ni
   assert.equal(streams[0]?.title,'Race');
   assert.deepEqual(await pool.events(false),[]);
 });
+
+test('StremVerse live and replay switches are independent and an explicit feed takes precedence',async()=>{
+  const {webSports}=await import('../apps/api/services/sports-web.js');
+  const state={revision:0,rows:[],primaryEnabled:false,publicReplays:false,publicLive:true,origins:[]};
+  const source=webSports(state).sources[0]!;
+  assert.equal(source.live,'stremverse_live_events');
+  assert.equal(source.replay,undefined);
+  assert.equal(webSports({...state,publicLive:false}).sources.length,0);
+  const row={...source,url:source.manifest,id:'sv',enabled:false,group:'addon' as const,links:[]};
+  assert.equal(webSports({...state,rows:[row]}).sources.length,0);
+});
+
+test('Formulio opens the released F1 session ID, not the first video of its broadcaster',async()=>{
+  const source={manifest,name:'Formulio',type:'series',live:'off',replay:'auto',origins:[]};
+  const id='hpytt0202605',episode=id+':23:10';
+  const paths:string[]=[];
+  const pool=new SportsPool(undefined,[],[source],async input=>{
+    const path=new URL(String(input)).pathname;
+    paths.push(path);
+    if(path.endsWith('/manifest.json'))return Response.json({catalogs:[{id:'formulio-series',type:'series',name:'Formulio'}]});
+    if(path.endsWith('/catalog/series/formulio-series.json'))return Response.json({metas:[{id,name:'Sky F1 UHD'}]});
+    if(path.endsWith('/meta/series/'+id+'.json'))return Response.json({meta:{id,videos:[
+      {id:'different:23:10',title:'Other channel'},
+      {id:id+':24:1',title:'Next race',released:'2027-02-01'},
+      {id:episode,title:'F1 Abu Dhabi Race',released:'2026-12-05'},
+    ]}});
+    if(path.endsWith('/stream/series/'+encodeURIComponent(episode)+'.json'))return Response.json({streams:[{url:'https://media.example/race'}]});
+    throw Error('Unexpected path');
+  },()=>now,undefined,true);
+  const events=await pool.directory(true,'F1');
+  assert.equal(events.length,1);
+  assert.equal(paths.length,3);
+  assert.equal(events[0]!.item.id,episode);
+  assert.equal((await pool.play(events[0]!.id))[0]?.url,'https://media.example/race');
+  assert.equal(paths.length,4);
+});
+
+test('Studio lists live events before slow add-ons finish and opens no players on Home',async()=>{
+  const sources=['one','two'].map(name=>({name,manifest:'https://'+name+'.example/manifest.json',type:'tv',live:'live',origins:[]}));
+  let release!:()=>void,streams=0;
+  const gate=new Promise<void>(resolve=>{release=resolve;});
+  const pool=new SportsPool(undefined,[],sources,async input=>{
+    const url=new URL(String(input));
+    if(url.hostname==='two.example')await gate;
+    if(url.pathname.endsWith('manifest.json'))return Response.json({catalogs:[{id:'live',type:'tv',name:'Live'}]});
+    if(url.pathname.includes('/catalog/'))return Response.json({metas:[
+      {id:'leaf:channel',name:'Channel'},
+      {id:'a',name:url.hostname==='one.example'?'Premier League':'F1'},
+      {id:'b',name:'Premier League'},
+    ]});
+    streams++;
+    return Response.json({streams:[{url:'https://media.example/game'}]});
+  },()=>now,undefined,true);
+  const live=await pool.directory(false);
+  assert(pool.stats().refreshing);
+  assert.equal(live.length,2);
+  assert.equal(streams,0);
+  assert.match(pool.preview(live[0]!).description,/Live theo nguồn/);
+  assert.equal((await pool.play(live[0]!.id)).length,1);
+  release();
+  assert.equal((await pool.directory(false,'F1'))[0]?.group,'F1');
+  assert.equal(streams,1);
+});

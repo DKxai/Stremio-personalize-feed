@@ -122,6 +122,11 @@ router.get(
             else for (const prefix of r.idPrefixes) prefixes.add(prefix);
             return false;
           });
+          // Stremio must send an IMDb request before Studio can translate it
+          // for a provider which only advertises TMDB identifiers.
+          if (name === 'stream' && (prefixes.has('tmdb') || prefixes.has('tmdb:'))) {
+            prefixes.add('tt');
+          }
           base.resources.push({
             name,
             types: [...types],

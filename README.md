@@ -6,6 +6,8 @@
 
 Chế độ Studio chạy giao diện quản lý add-on, nguồn phim, Dành cho bạn, Live & Replay và Performance trên cùng máy chủ. Dùng `Dockerfile.studio` hoặc `npm run build:studio` cùng `STUDIO_ENABLED=true`. Studio tạo dữ liệu riêng. Bản web hiện tại vẫn chạy theo cấu hình mặc định.
 
+V10 giảm số lượt gọi khi tải Home, bổ sung [tìm nguồn sớm với Real-Debrid](docs/STUDIO.md#tốc-độ-real-debrid), đối chiếu tên phim châu Á và tách các phiên F1 trong [Live & Replay](docs/STUDIO.md#live--replay).
+
 Trong **Live & Replay**, quản lý luồng chính, dự phòng và add-on thể thao trên web. **Dành cho bạn** có Phim chiếu rạp theo vùng. Xem [cách đồng bộ Stremio và cập nhật nguồn](docs/STUDIO.md#cài-vào-stremio).
 
 ## Bản tiêu chuẩn

@@ -35,6 +35,7 @@ import {
   getMeta as _getMeta,
   getMetaCandidates,
   getAddonsForResource,
+  canUseTmdb,
   getSubtitles as _getSubtitles,
   getAddonCatalog as _getAddonCatalog,
 } from './resources.js';
@@ -76,13 +77,13 @@ export class AIOStreams {
     };
   }
 
-  public async initialise(resource?: 'stream' | 'subtitles' | 'meta'): Promise<AIOStreams> {
+  public async initialise(resource?: 'stream' | 'subtitles' | 'meta' | 'catalog'): Promise<AIOStreams> {
     if (this.ctx.isInitialised) return this;
     await this.prepare(resource);
     return this.discover();
   }
 
-  private async prepare(resource?: 'stream' | 'subtitles' | 'meta') {
+  private async prepare(resource?: 'stream' | 'subtitles' | 'meta' | 'catalog') {
     await applyPresets(this.ctx);
     if (resource) {
       // A slow subtitle-only manifest must not hold up playback, or vice versa.
@@ -135,7 +136,10 @@ export class AIOStreams {
       engine.ctx.addons = [addon];
       await engine.discover();
       if (engine.ctx.addonInitialisationErrors.length) throw Error('Provider unavailable');
-      return getAddonsForResource(engine.ctx, 'stream', type, id).length ? engine : null;
+      if (getAddonsForResource(engine.ctx, 'stream', type, id).length) return engine;
+      // A TMDB-only provider can still serve an IMDb title. Actual mapping
+      // happens in getStreams after metadata has confirmed the ID.
+      return canUseTmdb(engine.ctx, type, id) ? engine : null;
     });
   }
 
