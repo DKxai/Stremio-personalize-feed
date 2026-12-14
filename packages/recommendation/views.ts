@@ -45,7 +45,7 @@ export function catalogViews(preferences: Partial<FeedPreferences> = {}, hasHist
   for (const language of languages) add(`lang-${language.id}`, prefs.homeExtras.includes('regional-movies') ? ['series', 'movie'] : ['series'], !compact || prefs.preferredLanguages.includes(language.id));
   add('tv-shows', ['series'], false, ['Tất cả', ...Object.keys(showCountries)]);
   add('gameshow', ['series'], prefs.homeExtras.includes('gameshow-home'), ['Tất cả', ...Object.keys(showCountries)]);
-  add('animation', both, false, ['Tất cả', ...genres.filter(g => g !== 'Animation')]);
+  add('animation', both, true, ['Tất cả', ...genres.filter(g => g !== 'Animation')]);
   add('anime-season', ['series'], !compact);
   if (!prefs.preferAnime) add('anime-episodes', ['series'], !compact);
   add('anime', ['series'], true, [...Object.keys(animeViews), ...Object.keys(animeThemes), ...genres]);

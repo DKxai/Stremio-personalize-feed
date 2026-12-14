@@ -385,3 +385,49 @@ test('Sports Streams catalog, genre, meta and playback share the verified HLS ev
     assert.equal(probes,2);
   } finally {global.fetch=original;await hub.close();}
 });
+
+test('a slow movie provider does not hold a title already shown on Home or repeat the source search',async()=>{
+  const original=global.fetch;
+  const id='tt8763432';
+  const {profile}=(await app.inject({url:'/api/profile',headers:authorization()})).json();
+  const {feedPreferences}=await import('../packages/shared/preferences.js');
+  const {MetadataStore}=await import('../packages/metadata/store.js');
+  const {TITLES}=await import('../packages/metadata/fixtures.js');
+  const movie={...TITLES.find(t=>t.type==='movie')!,id,name:'Local'};
+  await new MetadataStore(db).save(movie,feedPreferences(profile).region);
+  let release!:()=>void;
+  const gate=new Promise<void>(resolve=>{release=resolve;});
+  let sources=0,details=0;
+  global.fetch=async input=>{
+    const url=new URL(String(input));
+    if (url.host==='v3-cinemeta.strem.io') {
+      details++;
+      await gate;
+      return Response.json({meta:{id,name:'Full detail',type:'movie'}});
+    }
+    if (url.host!=='aio.example') throw Error('Unexpected host');
+    sources++;
+    return Response.json({streams:[{url:'https://media.example/film'}]});
+  };
+  const hub=await buildServer(db,{...config,hubProfileId:userId,streamManifest:'https://aio.example/private/manifest.json'});
+  let deadline:ReturnType<typeof setTimeout>|undefined;
+  try {
+    const headers=authorization();
+    const {rules,revision}=(await hub.inject({url:'/api/hub',headers})).json();
+    assert.equal((await hub.inject({url:'/api/hub/rules',method:'PUT',headers,payload:{revision,rules:{...rules,prefetch:true}}})).statusCode,200);
+    const url='/'+token+'/meta/movie/'+id+'.json';
+    const preview=await Promise.race([
+      hub.inject(url),
+      new Promise<never>((_,reject)=>{deadline=setTimeout(()=>reject(Error('Movie request stalled')),1800);}),
+    ]);
+    assert.equal(preview.json().meta.name,'Local');
+    assert.equal(preview.json().cacheMaxAge,0);
+    assert.equal(sources,1);
+    release();
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal((await hub.inject(url)).json().meta.name,'Full detail');
+    assert.equal((await hub.inject('/'+token+'/stream/movie/'+id+'.json')).json().streams.length,1);
+    assert.equal(details,1);
+    assert.equal(sources,1);
+  } finally {clearTimeout(deadline);release();global.fetch=original;await hub.close();}
+});

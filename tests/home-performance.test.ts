@@ -92,3 +92,21 @@ test('history uses one shared local read and bounds remote lookups to recent evi
     assert(!lookups.includes(likes[8]!));
   } finally {await feed.close();}
 });
+
+test('gems continues after one niche film, keeps real filters and fills the first shelf', async () => {
+  const sorts = new Set<string|null>();
+  const library = new LiveLibrary(new TmdbClient({token:'test'}, undefined, async input => {
+    const url = new URL(String(input));
+    if (url.pathname.includes('/discover/')) {
+      sorts.add(url.searchParams.get('sort_by'));
+      return Response.json({total_pages:2,results:Array.from({length:20},(_,i)=>({id:i+1,popularity:2}))});
+    }
+    const id = Number(url.pathname.split('/').at(-1));
+    return Response.json({title:'Film '+id,release_date:'2025-01-01',external_ids:{imdb_id:'tt'+(1000000+id)},genres:[{id:18}],vote_count:100,vote_average:8,popularity:id>1&&id<=8?900:2,origin_country:['KR'],original_language:'ko'});
+  }));
+  const rows = await new FeedService(library).page(profile,'movie','gems',{skip:0});
+  assert(rows.length>=12, String(rows.length));
+  assert(rows.every(row=>row.popularity<=0.45));
+  assert.equal(new Set(rows.map(row=>row.id)).size,rows.length);
+  assert.deepEqual([...sorts],['vote_average.desc']);
+});

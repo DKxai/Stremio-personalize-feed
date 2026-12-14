@@ -75,3 +75,30 @@ test('empty or cross-series metadata is never cached as a valid episode list',as
     assert.equal(await provider.series!('tt1234567'),null);
   }
 });
+
+test('movie details coalesce, reuse SQLite after restart and refresh in the background',async()=>{
+  const id='tt1234567';
+  let clock=0, calls=0, release!:()=>void;
+  const gate=new Promise<void>(resolve=>{release=resolve;});
+  const entries=new Map<string,unknown>();
+  const store={read:async(key:string)=>entries.get(key),write:async(key:string,value:unknown)=>{entries.set(key,value);}};
+  const fetcher:typeof fetch=async()=>{
+    calls++;
+    if (calls===2) await gate;
+    return Response.json({meta:{type:'movie',id,name:'Title '+calls}});
+  };
+  const make=()=>createCinemetaProvider(fetcher,store,undefined,()=>clock).movie!;
+  const first=make();
+  const [a,b]=await Promise.all([first(id),first(id)]);
+  assert.equal(calls,1);
+  assert.deepEqual(a,b);
+  clock=3_600_100;
+  const next=make();
+  assert.deepEqual(await next(id),a);
+  assert.equal(calls,2);
+  release();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal((await next(id))?.name,'Title 2');
+  assert.equal(await next('../bad'),null);
+  assert.equal(await next('tt9999999'),null);
+});

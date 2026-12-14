@@ -19,8 +19,17 @@ export class HomeWarmer {
     private readonly owner?:string, private readonly enabled=true) {}
   start() {
     if(!this.enabled || this.timer || this.closed) return;
-    if(this.owner) this.active.set(this.owner,{id:this.owner,expires:Infinity,cursor:0,version:-1});
-    this.timer=setInterval(()=>{void this.tick();},30_000);
+    if(this.owner) {
+      this.active.set(this.owner,{id:this.owner,expires:Infinity,cursor:0,version:-1});
+      // Prime the owner's first shelf after boot, without delaying readiness.
+      this.firstRowTimer=setTimeout(()=>{
+        this.firstRowTimer=undefined;
+        this.nextEarlyWarm=Date.now()+5000;
+        void this.tick(this.owner);
+      },250);
+      this.firstRowTimer.unref();
+    }
+    this.timer=setInterval(()=>{void this.tick();},10_000);
     this.timer.unref();
   }
   touch(profile:Profile) {
@@ -80,6 +89,6 @@ export class HomeWarmer {
     }).finally(()=>{this.pending=undefined;});
     return this.pending;
   }
-  stats(){return {enabled:this.enabled,activeProfiles:this.active.size,running:Boolean(this.pending),intervalSeconds:30};}
+  stats(){return {enabled:this.enabled,activeProfiles:this.active.size,running:Boolean(this.pending),intervalSeconds:10};}
   async close(){this.closed=true;if(this.timer)clearInterval(this.timer);if(this.firstRowTimer)clearTimeout(this.firstRowTimer);await this.pending;}
 }

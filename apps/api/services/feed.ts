@@ -62,6 +62,7 @@ export class FeedService {
   private revision = 0;
   private readonly engine = new RecommendationEngine();
   private readonly signals = new TtlCache<ProfileSignals>(100, 300_000);
+  private readonly partialSignals = new Map<string, ProfileSignals>();
   private readonly loadingSignals = new Map<string, Promise<ProfileSignals>>();
 
   private readonly home?: HomeSnapshots;
@@ -78,6 +79,7 @@ export class FeedService {
   async close() {
     this.closed=true;if(this.lookaheadTimer)clearTimeout(this.lookaheadTimer);
     await this.lookahead;await this.home?.close();
+    await Promise.allSettled(this.loadingSignals.values());
   }
   private queueLookahead(key:string,state:DiscoveryList,target:number,load:()=>Promise<void>) {
     if(this.closed || !this.scrollPrefetch || this.library.mode!=='tmdb' || state.finished || state.titles.length>=target || target>1000) return;
@@ -142,6 +144,25 @@ export class FeedService {
     );
   }
 
+  // Do not let remote history hydration block a visible shelf. The full
+  // profile continues to improve later pages without reshuffling this one.
+  private async shelfSignals(profile: Profile, first: boolean) {
+    if (!first || currentPriority() === 'background') return this.profileSignals(profile);
+    const key = `${profile.id}:${profile.version}`;
+    const ready = this.signals.get(key);
+    if (ready) return ready;
+    const pending = withScope(new PriorityScope('background'), () => this.profileSignals(profile));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([pending, new Promise<ProfileSignals>(resolve => {
+        timer = setTimeout(() => {
+          this.metrics.increment('ranking.partial_history');
+          resolve(this.partialSignals.get(key) ?? { seeds: [], community: undefined });
+        }, 60);
+      })]);
+    } finally { clearTimeout(timer); }
+  }
+
   private async profileSignals(profile: Profile) {
     const key = `${profile.id}:${profile.version}`;
     const cached = this.signals.get(key);
@@ -151,11 +172,12 @@ export class FeedService {
 
     // Preserve explicit negatives even when a large library fills the network budget.
     const recent = [...new Set([
-      ...profile.favorites, ...profile.likes.slice(0, 8), ...profile.dislikes.slice(0, 4),
-      ...profile.watched.slice(0, 8), ...(profile.started ?? []).slice(0, 5), ...(profile.saved ?? []).slice(0, 5),
+      ...profile.dislikes.slice(0, 4), ...profile.likes.slice(0, 8), ...profile.favorites.slice(0, 5),
+      ...profile.watched.slice(0, 8), ...(profile.started ?? []).slice(0, 3), ...(profile.saved ?? []).slice(0, 2),
+      ...profile.favorites.slice(5, 30), ...(profile.started ?? []).slice(3, 5), ...(profile.saved ?? []).slice(2, 5),
     ])].slice(0, 30);
     const history = [...new Set([
-      ...recent, ...profile.likes.slice(0, 64), ...profile.dislikes.slice(0, 24), ...profile.watched.slice(0, 40),
+      ...recent, ...profile.favorites.slice(0, 30), ...profile.likes.slice(0, 64), ...profile.dislikes.slice(0, 24), ...profile.watched.slice(0, 40),
     ])];
     const region = feedPreferences(profile).region;
     const task = (async () => {
@@ -170,27 +192,34 @@ export class FeedService {
       }
       // Only the recent subset may cause remote lookups. Older evidence is local-only.
       const missing = recent.filter(id => !known.has(id));
-      const results = await Promise.allSettled(missing.map(id => this.seed(id, profile.itemTypes?.[id], region)));
+      const partial = { seeds: [...known.values()], community };
+      this.partialSignals.set(key, partial);
       let incomplete = false;
-      for (const result of results) {
-        if (result.status === 'fulfilled') {
-          if (result.value) known.set(result.value.id, result.value);
-        } else {
-          if (!(result.reason instanceof UpstreamUnavailable)) throw result.reason;
-          incomplete = true;
+      let cursor = 0;
+      const hydrate = async () => {
+        while (!this.closed && cursor < missing.length) {
+          const id = missing[cursor++]!;
+          try {
+            const title = await this.seed(id, profile.itemTypes?.[id], region);
+            if (title) { known.set(id, title); partial.seeds.push(title); }
+          } catch (error) {
+            if (!(error instanceof UpstreamUnavailable)) throw error;
+            incomplete = true;
+          }
         }
-      }
+      };
+      await Promise.all([hydrate(), hydrate()]);
       const seeds = history.flatMap(id => known.get(id) ?? []);
       if (local.length) this.metrics.increment('ranking.history_batch');
       const signals = { seeds, community };
       this.signals.set(key, signals, incomplete ? 30_000 : 300_000);
       return signals;
-    })().finally(() => this.loadingSignals.delete(key));
+    })().finally(() => { this.loadingSignals.delete(key); this.partialSignals.delete(key); });
     this.loadingSignals.set(key, task);
     return task;
   }
 
-  private async paginate(key: string, skip: number, size: number, load: (state: DiscoveryList) => Promise<DiscoverBatch>, home = false, rotate = false, identity?: HomeIdentity, explicitDiscover=false) {
+  private async paginate(key: string, skip: number, size: number, load: (state: DiscoveryList) => Promise<DiscoverBatch>, home = false, rotate = false, identity?: HomeIdentity, explicitDiscover=false, minimum=1) {
     let list = this.discovery.get(key);
     if (!list) {
       list = identity && this.home ? await this.restore(key,identity) : this.newList();
@@ -234,7 +263,7 @@ export class FeedService {
       const index=preceding.findIndex(v=>v.id===identity.catalog);
       target.titles=materialized.diversify(identity,target.titles,preceding.slice(0,Math.max(0,index)).map(v=>v.id));
     };
-    const minimumHomeTitles = identity?.catalog === 'recommended' ? 4 : 1;
+    const minimumHomeTitles = identity?.catalog === 'recommended' ? 4 : minimum;
     const build=async()=>{
       const fresh=this.newList();
       for(let i=0;i<4 && !fresh.finished && fresh.titles.length<minimumHomeTitles;i++) await extend(fresh);
@@ -279,7 +308,7 @@ export class FeedService {
         // Save only the initial cursor; later pages are not mixed into a new session.
         if(state.lastPageAt===undefined && state.nextPage<=4) {
           diversify(state); state.materializedAt=this.now(); state.firstCount=Math.min(size,state.titles.length);
-          state.persisted=true; await materialized.save(identity,snapshot(state));
+          state.persisted=true; void materialized.save(identity,snapshot(state));
         }
       } else if(state.materializedAt!==undefined && !materialized.fresh(identity,snapshot(state))) {
         this.metrics.increment('home.stale_hit'); materialized.stage(identity,build);
@@ -351,12 +380,12 @@ export class FeedService {
       view.country ? code === view.country : ['GB', 'JP', 'KR', 'CN'].includes(code))) && (!theme || [...title.genres, ...title.keywords].some(value => theme.test(value)))
       && (!window || inReleaseWindow(latestRelease(title, today), ...window, today));
     const slicedRows=new Set<CatalogId>(['recommended','anime','gems','because','top','genres','lang-ko','lang-en','lang-ja','lang-zh','korean','japanese','chinese','animation','tv-shows','gameshow','anime-completed','anime-gems','donghua']);
-    const quick = Boolean(this.library.homeCandidates && !query.genre && ['recommended', 'anime', 'gems', 'lang-ko', 'lang-en', 'lang-ja', 'lang-zh', 'korean', 'japanese', 'chinese'].includes(id));
+    const quick = Boolean(this.library.homeCandidates && !query.genre && ['recommended', 'anime', 'gems', 'recent', 'trending', 'anime-season', 'anime-episodes', 'lang-ko', 'lang-en', 'lang-ja', 'lang-zh', 'korean', 'japanese', 'chinese'].includes(id));
     return this.paginate(key, query.skip, DISCOVERY_PAGE_SIZE, async state => {
       if (quick && state.nextPage === 0) {
         const [batch, signals] = await Promise.all([
           this.library.homeCandidates!(profile, type, id),
-          this.profileSignals(profile),
+          this.shelfSignals(profile, query.skip === 0),
         ]);
         const titles = this.engine.recommend(profile, type, id, batch.titles.filter(eligible),
           signals.seeds, 'home/' + state.revision + '/' + batch.revision, signals.community);
@@ -371,7 +400,7 @@ export class FeedService {
       // Discover may continue within the same source round instead of hydrating 80+ IDs at once.
       const sliced = state.sourceOffset !== undefined || (this.scrollPrefetch && slicedRows.has(id) && (state.nextPage > 0 || Boolean(query.genre) || !identity));
       const [slice, signals] = await Promise.all([
-        this.library.discoverPage(profile, type, id, page, view.genre, view.country,sliced?state.sourceOffset??0:undefined), this.profileSignals(profile),
+        this.library.discoverPage(profile, type, id, page, view.genre, view.country,sliced?state.sourceOffset??0:undefined), this.shelfSignals(profile, !query.genre && id !== 'because' && query.skip === 0),
       ]);
       // A persisted cursor can outlive the TMDB list it indexed (e.g. overnight).
       // Replay the changed round once and deduplicate against the delivered IDs.
@@ -386,6 +415,6 @@ export class FeedService {
         type, id, candidates, signals.seeds, 'discover/' + state.revision + '/' + page + '/' + (state.sourceOffset??0),
         signals.community, state.titles.slice(-4));
       return { titles, more: source.more, nextOffset:source.nextOffset, sourceOrder:source.sourceOrder };
-    }, !query.genre, !query.genre && rotatingHomeRows.has(id), identity, Boolean(query.genre) || !catalogViews(profile).some(v=>v.id===catalog && v.type===type && v.home));
+    }, !query.genre, !query.genre && rotatingHomeRows.has(id), identity, Boolean(query.genre) || !catalogViews(profile).some(v=>v.id===catalog && v.type===type && v.home), id==='gems' || id==='animation' ? 12 : 1);
   }
 }

@@ -17,6 +17,9 @@ writeFileSync(file,'');
 const db=new PrismaClient({datasources:{db:{url}}});
 const original=global.fetch;
 const samples=[];
+// Optional fourth argument exercises the movie path with the same transports.
+const movie=process.argv[4]==='movie';
+const type=movie?'movie':'series';
 let searches=0, lookups=0, metadata=0;
 try {
   execFileSync(process.execPath,['node_modules/prisma/build/index.js','migrate','deploy'],{env:{...process.env,DATABASE_URL:url}});
@@ -26,7 +29,8 @@ try {
       metadata++;
       await delay(80);
       const id=endpoint.pathname.split('/').at(-1).slice(0,-5);
-      return Response.json({meta:{type:'series',id,name:'Test',videos:[{id:id+':1:1',title:'Pilot',released:'2018-01-01'}]}});
+      if(movie) return Response.json({meta:{type,id,name:'Test'}});
+      return Response.json({meta:{type,id,name:'Test',videos:[{id:id+':1:1',title:'Pilot',released:'2018-01-01'}]}});
     }
     assert.equal(endpoint.host,'aio.example');
     searches++;
@@ -36,7 +40,7 @@ try {
   const library={mode:'fixtures',resolve:async id=>{
     lookups++;
     await delay(150);
-    return {id,type:'series',name:'Test'};
+    return {id,type,name:'Test'};
   }};
   const config=loadConfig({LOG_LEVEL:'silent',AIOSTREAMS_MANIFEST_URL:'https://aio.example/manifest.json'});
   const setup=await buildServer(db,config,undefined,library);
@@ -54,19 +58,20 @@ try {
       }
       const id='tt'+(1234567+i);
       const begin=performance.now();
-      const detail=(await app.inject('/'+token+'/meta/series/'+id+'.json')).json().meta;
-      const seriesMs=performance.now()-begin;
-      assert.equal(detail.videos[0].id,id+':1:1');
+      const detail=(await app.inject('/'+token+'/meta/'+type+'/'+id+'.json')).json().meta;
+      const detailMs=performance.now()-begin;
+      assert.equal(detail.id,id);
+      if(!movie) assert.equal(detail.videos[0].id,id+':1:1');
       await delay(400);
       const click=performance.now();
-      const streams=(await app.inject('/'+token+'/stream/series/'+id+':1:1.json')).json().streams;
+      const streams=(await app.inject('/'+token+'/stream/'+type+'/'+id+(movie?'':':1:1')+'.json')).json().streams;
       const clickMs=performance.now()-click;
       assert.equal(streams.length,1);
-      samples.push({seriesMs,clickMs});
+      samples.push({detailMs,clickMs});
     } finally {await app.close();}
   }
   const median=key=>Math.round(samples.map(s=>s[key]).sort((a,b)=>a-b)[3]);
-  console.log({seriesMs:median('seriesMs'),clickMs:median('clickMs'),lookups,metadata,searches});
+  console.log({type,detailMs:median('detailMs'),clickMs:median('clickMs'),lookups,metadata,searches});
 } finally {
   global.fetch=original;
   await db.$disconnect();

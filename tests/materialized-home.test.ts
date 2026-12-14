@@ -175,3 +175,30 @@ test('Home fills a sparse first screen after exclusions and keeps the retry iden
     assert.deepEqual(await feed.page(restricted,'movie','recommended',{skip:7}),[]);
   } finally {await feed.close();}
 });
+
+test('Home paints while remote history and snapshot writes are blocked', async t => {
+  const gate = Promise.withResolvers<void>();
+  let calls = 0, lookups = 0, writes = 0;
+  const store = new MemoryStore();
+  store.write = async () => { writes++; await gate.promise; };
+  const source = makeSource(() => calls++);
+  source.resolve = async () => { lookups++; await gate.promise; return undefined; };
+  const feed = new FeedService(source, undefined, Date.now, store);
+  const viewer = { ...profile, dislikes: [titles[0]!.id], watched: titles.slice(1,5).map(f => f.id) };
+  const started = performance.now();
+  const timer = setTimeout(() => gate.resolve(), 1500);
+  try {
+    const [a,b] = await Promise.all([0,1].map(() => feed.page(viewer,'movie','recommended',{skip:0})));
+    t.diagnostic('Home row ready in ' + Math.round(performance.now()-started) + ' ms');
+    assert.equal(calls,1);
+    assert.equal(lookups,2);
+    assert.equal(writes,1);
+    assert.deepEqual(a,b);
+    assert.equal(a!.length,11);
+    assert.ok(a!.every(item => !viewer.dislikes.includes(item.id) && !viewer.watched.includes(item.id)));
+  } finally {
+    clearTimeout(timer);
+    gate.resolve();
+    await feed.close();
+  }
+});

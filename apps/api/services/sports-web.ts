@@ -5,7 +5,7 @@ import { Readable } from 'node:stream';
 import type { PrismaClient } from '@prisma/client';
 import { key, open, seal } from './connections.js';
 import { httpUrl, type Channel } from './stream.js';
-import { parseSportsSources, type SportsSource } from './sports.js';
+import { checkedGroups, parseSportsSources, type SportsSource } from './sports.js';
 import type { Config } from '../config.js';
 
 // Web-configured add-ons are untrusted. Pin the validated IPv4 to the TLS
@@ -83,6 +83,7 @@ type Row = {
   labels?: string[];
   links?: { slot?: number; value: string; label?: string }[];
   origins?: string[];
+  includeGroups?: string[];
   live?: string;
   replay?: string;
   type?: string;
@@ -90,8 +91,11 @@ type Row = {
   backups?: string[];
 };
 type State = {
+  publicReplays?: boolean;
+  publicLive?: boolean;
   revision: number;
   primaryEnabled: boolean;
+  primaryGroups?: string[];
   origins: string[];
   rows: Row[];
 };
@@ -110,8 +114,10 @@ function origins(list: string[]) {
 function normalize(input: State, current: State): State {
   if (
     !Array.isArray(input.rows) ||
-    input.rows.length > 103 ||
-    typeof input.primaryEnabled !== 'boolean'
+    input.rows.length > 108 ||
+    typeof input.primaryEnabled !== 'boolean' ||
+    (input.publicLive !== undefined && typeof input.publicLive !== 'boolean') ||
+    (input.publicReplays !== undefined && typeof input.publicReplays !== 'boolean')
   )
     throw Error();
   const used = new Set<string>();
@@ -159,6 +165,7 @@ function normalize(input: State, current: State): State {
       return {
         ...base,
         type: row.type,
+        includeGroups: checkedGroups(row.includeGroups),
         live: row.live,
         replay: row.replay || undefined,
         origins: origins(row.origins ?? []),
@@ -183,7 +190,10 @@ function normalize(input: State, current: State): State {
   addons(rows);
   return {
     revision: current.revision + 1,
+    publicLive: input.publicLive ?? current.publicLive,
+    publicReplays: input.publicReplays ?? current.publicReplays,
     primaryEnabled: input.primaryEnabled,
+    primaryGroups: checkedGroups(input.primaryGroups),
     origins: origins(input.origins),
     rows,
   };
@@ -199,6 +209,13 @@ function addons(rows: Row[]): SportsSource[] {
 }
 export function webSports(state: State) {
   const active = state.rows.filter((r) => r.enabled);
+  const sources = addons(active);
+  const host = 'stremverse1.alwaysdata.net';
+  if ((state.publicLive || state.publicReplays) && !state.rows.some(row => row.group === 'addon' && new URL(row.url).hostname === host)) {
+    sources.push({ name: state.publicLive ? 'StremVerse' : 'StremVerse Replay', manifest: 'https://' + host + '/manifest.json',
+      type: 'tv', live: state.publicLive ? 'stremverse_live_events' : 'off',
+      replay: state.publicReplays ? 'auto' : undefined, origins: [] });
+  }
   const channels: Channel[] = active
     .filter((r) => r.group !== 'addon')
     .map((r) => ({
@@ -213,8 +230,9 @@ export function webSports(state: State) {
   return {
     channels,
     primaryEnabled: state.primaryEnabled,
+    primaryGroups: state.primaryGroups,
     origins: state.origins,
-    sources: addons(active),
+    sources,
   };
 }
 
@@ -251,10 +269,14 @@ export async function sportsEditor(
         replay: s.replay,
         origins: s.origins,
         type: s.type,
+        includeGroups:s.includeGroups,
       })),
     ],
   };
   if (saved) state = JSON.parse(open(saved.ciphertext, secret));
+  state.publicReplays ??= process.env.STUDIO_PUBLIC_REPLAYS !== 'false';
+  state.publicLive ??= process.env.STUDIO_PUBLIC_LIVE === undefined
+    ? state.publicReplays : process.env.STUDIO_PUBLIC_LIVE === 'true';
   apply(webSports(state));
   const view = () => ({
     ...state,

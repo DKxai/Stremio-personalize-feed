@@ -21,6 +21,15 @@ export function parseChannels(raw = '[]'): Channel[] {
     return { id: 'pf-tv-' + row.id, name: row.name, group: row.group, url, poster };
   });
 }
+// AIOStreams also returns notices and diagnostics in the streams array.
+// They must never satisfy quick mode or prevent the next provider tier.
+function diagnostic(stream:Stream) {
+  const data=stream.streamData as {type?:string}|undefined;
+  return data?.type==='error' || data?.type==='statistic' ||
+    stream.externalUrl==='https://github.com/Viren070/AIOStreams' ||
+    (typeof stream.url==='string' && /\/configure\/?(?:\?|$)/i.test(stream.url));
+}
+
 export class StreamBridge {
   private readonly pending = new Map<string, Promise<Stream[]>>();
   private readonly cache: TtlCache<Stream[]>;
@@ -75,7 +84,7 @@ export class StreamBridge {
               !target?.[1] || decodeURIComponent(target[1])!==decodeURIComponent(suffix)) return [];
           response=await this.fetcher(dest,{...options,redirect:'error'});
         }
-        if (!response.ok) { await response.body?.cancel(); if (response.status === 429 || response.status >= 500) this.cooldownUntil = Date.now() + 3000; return []; }
+        if (!response.ok) { await response.body?.cancel(); if (response.status === 429 || response.status === 503) this.cooldownUntil = Date.now() + 3000; return []; }
         // Bound the untrusted response even when Content-Length is missing.
         const reader = response.body?.getReader();
         if (!reader) return [];
@@ -92,12 +101,13 @@ export class StreamBridge {
         } finally { reader.releaseLock(); }
         const data = JSON.parse(Buffer.concat(chunks).toString('utf8'));
         if (!Array.isArray(data.streams)) return [];
-        const streams = data.streams.filter((stream: unknown) => stream && typeof stream === 'object' && !Array.isArray(stream)).slice(0, 150) as Stream[];
+        const streams = (data.streams as Stream[]).filter(stream => stream && typeof stream === 'object' && !Array.isArray(stream) && !diagnostic(stream)).slice(0,150);
+        if (!streams.length && data.streams.length) this.metrics.increment('stream.diagnostics_only');
         validResponse=true;
         if (streams.length) {this.cache.set(key, streams);outcome='success';}
         else this.metrics.increment('stream.empty');
         return streams;
-      } catch { if(signal.aborted)outcome='timeout'; this.cooldownUntil = Date.now() + 3000; return []; }
+      } catch { if(signal.aborted)outcome='timeout'; return []; }
       finally {const ms=performance.now()-start;this.timeout.observe(type,ms,outcome);this.metrics.record('stream.'+type,ms,!validResponse);}
     })().finally(() => { this.pending.delete(key); this.active--; });
     this.pending.set(key, task);
