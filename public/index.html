@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0c0e10">
+<title>KaiPlay • Rạp phim cá nhân</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Cpath fill='%23c3fa60' d='M5 3v34l31-17z'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://image.tmdb.org">
+<link rel="stylesheet" href="/REVISION.css">
+<script id="seed" type="application/json">SEED_DATA</script>
+<script defer src="/REVISION.js"></script>
+</head>
+<body>
+<header>
+<a href="#home" class="brand"><svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true"><path fill="currentColor" d="M3 3h7v11L23 3h10L16 18l17 15H23L10 22v11H3z"/><path fill="currentColor" d="M23 12l11 6-11 6z"/></svg>KaiPlay</a>
+<nav aria-label="Chuyên mục">
+<a href="#home" data-icon="home">Trang chủ</a><a href="#movie" data-icon="movie">Phim lẻ</a><a href="#series" data-icon="series">Phim bộ</a><a href="#sports" data-icon="sports">Thể thao</a><a href="#saved" data-icon="save">Thư viện</a>
+</nav>
+<div class="tools"><button class="round" id="search" data-icon="search" aria-label="Tìm kiếm"></button><button id="config" class="round" data-icon="tune" aria-label="Cài đặt nguồn"></button></div>
+</header>
+<form hidden id="finder" role="search"><input type="search" aria-label="Tìm phim" placeholder="Tìm phim, tên tiếng Việt hoặc mã IMDb…" maxlength="80" autocomplete="off"><button type="button" data-icon="close" aria-label="Đóng tìm kiếm"></button></form>
+<main>
+<section id="hero" aria-label="Phim nổi bật">
+<img class="back" alt="" fetchpriority="high" src="https://image.tmdb.org/t/p/w1280/xOMo8BRK7PfcJvTg5NSrYoIPOpt.jpg" srcset="https://image.tmdb.org/t/p/w780/xOMo8BRK7PfcJvTg5NSrYoIPOpt.jpg 780w, https://image.tmdb.org/t/p/w1280/xOMo8BRK7PfcJvTg5NSrYoIPOpt.jpg 1280w" sizes="100vw">
+<div class="intro">
+<div class="eyebrow"><b></b> PHIM NỔI BẬT</div>
+<h1>Dune: Part Two</h1>
+<div class="facts">2024 &nbsp; · &nbsp; 2 giờ 46 phút &nbsp; · &nbsp; Khoa học viễn tưởng</div>
+<p>Giữa sa mạc Arrakis, Paul Atreides sát cánh cùng Chani và người Fremen, đối mặt với lựa chọn giữa tình yêu và vận mệnh của cả vũ trụ.</p>
+<div class="actions"><button class="primary" id="play" data-icon="play">Xem phim</button><button id="save" data-icon="plus">Lưu phim</button></div>
+</div>
+<div id="dots"></div>
+</section>
+<div id="content"></div>
+</main>
+<dialog><button id="close" class="round" data-icon="close" aria-label="Đóng"></button><div id="sheet"></div></dialog>
+<div id="toast" role="status" hidden></div>
+<noscript>Bật JavaScript để tìm kiếm và chọn nguồn phát.</noscript>
+</body>
+</html>
