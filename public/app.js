@@ -62,20 +62,27 @@ function refreshSave(){
 function feature(i){
   const [id,file,facts,text]=heroes[i];current=all.get('tt'+id);
   $('h1').textContent=current.name;$('.facts').textContent=facts;$('.intro p').textContent=text;
-  $('.back').srcset='';$('.back').src='https://image.tmdb.org/t/p/'+(innerWidth<600?'w780':'w1280')+'/'+file+'.jpg';
+  $('.back').srcset='';$('.back').src=i===0?'https://images.metahub.space/background/large/tt15239678/img':'https://image.tmdb.org/t/p/'+(innerWidth<600?'w780':'w1280')+'/'+file+'.jpg';
   document.querySelectorAll('#dots button').forEach((e,j)=>e.classList.toggle('active',i===j));refreshSave();
 }
 heroes.forEach((h,i)=>{const b=btn('',()=>feature(i),i?'':'active');b.ariaLabel=all.get('tt'+h[0]).name;$('#dots').append(b)});
 $('.back').onerror=function(){if(!this.src.includes('metahub')){this.srcset='';this.src='https://images.metahub.space/background/large/'+current.id+'/img'}};
 $('#save').onclick=()=>{update('save',current);notify(saved(current.id)?'Đã lưu vào thư viện':'Đã bỏ lưu')};
 $('#play').onclick=()=>openMovie(current);
+const posterLoader=new IntersectionObserver(entries=>{
+  for(const e of entries)if(e.isIntersecting){
+    posterLoader.unobserve(e.target);
+    e.target.src=e.target.dataset.src;
+  }
+},{rootMargin:'180px 80px'});
 function card(m){
   const b=btn('',()=>openMovie(m),'card'),p=el('span','','poster'),img=new Image();
   const art=all.get(m.id)?.art,defaultUrl='https://images.metahub.space/poster/medium/'+m.id+'/img';
   img.loading='lazy';img.decoding='async';img.alt='';img.width=250;img.height=375;
   img.onerror=()=>{if(img.src!==defaultUrl)img.src=defaultUrl;else img.remove()};
-  img.src=art?'https://image.tmdb.org/t/p/w342/'+art:defaultUrl;
-  p.append(el('b',m.name),img);
+  img.dataset.src=art?'https://image.tmdb.org/t/p/w342/'+art:defaultUrl;
+  posterLoader.observe(img);
+  p.setAttribute('aria-hidden','true');p.append(el('b',m.name),img);
   const parts=m.video?.split(':');
   b.append(p,el('strong',m.name),el('small',[m.year,parts?.length===3?'Mùa '+parts[1]+' • Tập '+parts[2]:m.type==='series'?'Phim bộ':'Phim lẻ'].filter(Boolean).join(' • ')));
   return b;
@@ -99,6 +106,14 @@ function grid(items,target=body){
   const g=el('div','','grid');g.append(...items.map(card));target.append(g);
 }
 const recent=()=>library.filter(m=>m.viewed).sort((a,b)=>b.viewed-a.viewed);
+async function trending(type,signal){
+  try{
+    const rows=await json('/api/top/'+type,signal);
+    if(rows?.length)return rows;
+  }catch(e){if(signal.aborted)throw e}
+  const data=await json('https://v3-cinemeta.strem.io/catalog/'+type+'/top.json',signal);
+  return data.metas.filter(m=>/^tt\d+$/.test(m.id)).slice(0,40).map(m=>({type,name:m.name,id:m.id,year:String(m.releaseInfo||'').slice(0,4)}));
+}
 function home(){
   rail('Xem gần đây',recent());
   const liked=new Set(library.filter(x=>x.saved||x.viewed).map(x=>x.id));
@@ -114,7 +129,7 @@ function home(){
     io.disconnect();
     for(const type of ['movie','series']){
       const dest=el('div');slot.append(dest);
-      json('/api/top/'+type,signal).then(rows=>{if(rows.length)rail(type==='movie'?'Phim lẻ thịnh hành':'Phim bộ thịnh hành',rows,dest)}).catch(()=>{});
+      trending(type,signal).then(rows=>{if(!signal.aborted&&rows.length)rail(type==='movie'?'Phim lẻ thịnh hành':'Phim bộ thịnh hành',rows,dest)}).catch(()=>{});
     }
   },{rootMargin:'240px'});
   io.observe(slot);signal.addEventListener('abort',()=>io.disconnect(),{once:true});
@@ -126,10 +141,11 @@ async function browse(type,mode,signal){
   if(mode!=='top')return grid(local);
   const status=el('p','Đang tải danh sách…','note'),target=el('section');body.append(status,target);
   try{
-    const rows=await json('/api/top/'+type,signal);
+    const rows=await trending(type,signal);
+    if(signal.aborted)return;
     if(!rows.length)throw Error();
     status.remove();grid(rows,target);
-  }catch{status.textContent='Nguồn thịnh hành tạm gián đoạn. Đang hiển thị phim tuyển chọn.';grid(local,target)}
+  }catch{if(signal.aborted)return;status.textContent='Nguồn thịnh hành tạm gián đoạn. Đang hiển thị phim tuyển chọn.';grid(local,target)}
 }
 const norm=s=>s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/đ/g,'d');
 let debounce;
@@ -154,7 +170,7 @@ function search(signal){
   },300);
 }
 function render(mode){
-  clearTimeout(debounce);view.abort();view=new AbortController();
+  posterLoader.disconnect();clearTimeout(debounce);view.abort();view=new AbortController();
   page=location.hash.slice(1)||'home';section=mode;
   if(!['home','series','movie','sports','saved','search'].includes(page))page='home';
   document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('active',a.hash==='#'+page));
@@ -189,7 +205,10 @@ modal.onclose=()=>{reset();if(page==='saved'||page==='home')render(section)};
 modal.onclick=e=>{if(e.target===modal&&e.clientY<modal.getBoundingClientRect().top)modal.close()};
 const encode=encodeURIComponent;
 const endpoint=(s,resource,type,id)=>s.url.replace(/\/manifest\.json$/,'')+'/'+resource+'/'+encode(type)+'/'+encode(id)+'.json';
-const movieSources=()=>sources.filter(s=>s.kind==='film');
+const movieSources=()=>{
+  const list=sources.filter(s=>s.kind==='film');
+  return list;
+};
 function play(url,m,id){
   sheet.querySelector('video')?.remove();
   const v=el('video');v.controls=true;v.autoplay=true;v.playsInline=true;v.preload='metadata';
@@ -342,7 +361,7 @@ async function sports(mode,signal){
 }
 function settings(){
   const signal=dialog('Cài đặt nguồn');
-  sheet.append(el('p','Dán manifest HTTPS đã cấu hình. Với Real-Debrid, dùng liên kết AIOStreams của bạn. Liên kết chỉ lưu trong trình duyệt này. Chỉ thêm nguồn bạn tin cậy.'));
+  sheet.append(el('p','Dán manifest HTTPS đã cấu hình. Với Real-Debrid, dùng liên kết AIOStreams của bạn. Liên kết lưu trên trình duyệt đến khi bạn chọn đồng bộ. Chỉ thêm nguồn bạn tin cậy.'));
   const kind=select('Loại nguồn',[['film','Phim • AIOStreams / Real-Debrid'],['live','Live • Sports Streams'],['replay','Replay • Formulio / thể thao']],null,()=>{});
   const field=el('input');field.type='password';field.placeholder='https://…/manifest.json';field.ariaLabel='Địa chỉ manifest';field.autocomplete='off';
   const state=el('p'),add=btn('Thêm nguồn',async()=>{

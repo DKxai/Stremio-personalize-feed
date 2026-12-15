@@ -8,32 +8,25 @@ import {route,cache,media,imdb} from './catalog.js';
 import {picks} from './picks.js';
 import {pathToFileURL} from 'node:url';
 
-const version='kaiplay-1.0.0';
+const version='kaiplay-1.0.1';
 const read=p=>readFileSync(new URL('./public/'+p,import.meta.url),'utf8');
-const types={html:'text/html',css:'text/css',js:'text/javascript'};
 function assets(){
-  const files=new Map();
   const css=read('style.css'),js=read('app.js');
-  const hash=digest(css+js).slice(0,10);
-  function add(path,type,text){
-    const raw=Buffer.from(text);
-    files.set(path,{raw,type:types[type],etag:'"'+digest(raw).slice(0,20)+'"',gzip:gzipSync(raw),
-      br:brotliCompressSync(raw,{params:{[constants.BROTLI_PARAM_QUALITY]:4}})});
-  }
-  add('/','html',read('index.html').replaceAll('REVISION',hash).replace('SEED_DATA',JSON.stringify(picks)));
-  add('/'+hash+'.css','css',css);
-  add('/'+hash+'.js','js',js);
-  return files;
+  const hash=s=>Buffer.from(digest(s),'hex').toString('base64');
+  const raw=Buffer.from(read('index.html').replace('INLINE_STYLE',()=>css)
+    .replace('SEED_DATA',()=>JSON.stringify(picks)).replace('INLINE_APP',()=>js));
+  return {raw,cssHash:hash(css),jsHash:hash(js),etag:'"'+digest(raw).slice(0,20)+'"',gzip:gzipSync(raw),
+    br:brotliCompressSync(raw,{params:{[constants.BROTLI_PARAM_QUALITY]:4}})};
 }
 export function createHub(file='data/hub.sqlite',load){
-  const store=storage(file),get=cache(store,load),files=assets();
+  const store=storage(file),get=cache(store,load),asset=assets();
   const combined=addon(store,get,picks,file===':memory:'?null:join(dirname(file),'setup.txt'));
   let windowStart=Date.now(),writes=0,reads=0;
   const server=createServer(async(req,res)=>{
     res.setHeader('X-Content-Type-Options','nosniff');
     res.setHeader('Referrer-Policy','no-referrer');
     res.setHeader('Cache-Control','no-store');
-    res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; img-src https: data:; media-src https: blob:; connect-src 'self' https:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+    res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'sha256-"+asset.jsHash+"'; style-src 'sha256-"+asset.cssHash+"'; img-src https: data:; media-src https: blob:; connect-src 'self' https:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
     function send(status,obj){
       const data=typeof obj==='string'?obj:JSON.stringify(obj);
       res.setHeader('Content-Type','application/json; charset=utf-8');
@@ -85,10 +78,9 @@ export function createHub(file='data/hub.sqlite',load){
         return send(200,{ok:true});
       }
       if(!['HEAD','GET'].includes(req.method))return send(405,{});
-      const asset=files.get(['/configure','/stremio/configure','/index.html'].includes(path)?'/':path);
-      if(asset){
-        res.setHeader('Content-Type',asset.type+'; charset=utf-8');
-        res.setHeader('Cache-Control',asset.type==='text/html'?'no-cache':'public,max-age=31536000,immutable');
+      if(['/','/configure','/stremio/configure','/index.html'].includes(path)){
+        res.setHeader('Content-Type','text/html; charset=utf-8');
+        res.setHeader('Cache-Control','public,max-age=120,stale-while-revalidate=600');
         res.setHeader('ETag',asset.etag);
         res.setHeader('Vary','Accept-Encoding');
         if(req.headers['if-none-match']===asset.etag){res.writeHead(304);return res.end()}

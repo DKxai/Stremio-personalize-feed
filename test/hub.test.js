@@ -26,13 +26,13 @@ test('home makes no server fetches; compressed assets and revalidation',async t=
   const r=await api('/',{headers:{'accept-encoding':'br'}}),html=await r.text();
   assert.equal(r.headers.get('content-encoding'),'br');
   let bytes=+r.headers.get('content-length');
-  const files=html.match(/\/[a-f0-9]{10}\.(css|js)/g);
-  assert.equal(files.length,2);
-  for(const file of files){
-    const resp=await api(file,{headers:{'accept-encoding':'br'}});
-    bytes+=+resp.headers.get('content-length');
-    assert.equal((await api(file,{headers:{'if-none-match':resp.headers.get('etag')}})).status,304);
-  }
+  assert(html.includes('<style>:root'));
+  assert(html.includes("<script>'use strict';"));
+  assert(!html.includes('INLINE_APP'));
+  assert.equal((await api('/',{headers:{'if-none-match':r.headers.get('etag')}})).status,304);
+  const script=html.match(/<script>([^]*?)<\/script>/)[1];
+  const hash=(await import('node:crypto')).createHash('sha256').update(script).digest('base64');
+  assert(r.headers.get('content-security-policy').includes(hash));
   t.diagnostic('HTML+JS+CSS Brotli '+bytes+' bytes');assert(bytes<20000);
   assert.equal(count,0);assert.equal((await api('/data/setup.txt')).status,404);
 });

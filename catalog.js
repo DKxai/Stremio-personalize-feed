@@ -22,7 +22,13 @@ export function route(path,params) {
     return {url:cinema+'/catalog/'+type+'/top/search='+encodeURIComponent(q)+'.json',ttl:600,action};
 }
 export async function upstream({url,action}) {
-  const res=await fetch(url,{signal:AbortSignal.timeout(5500),redirect:'error'});
+  const signal=AbortSignal.timeout(5500);
+  // Cinemeta may redirect its public top lists. No credentials are sent.
+  let res=await fetch(url,{signal,redirect:action==='top'?'follow':'error'});
+  if(!res.ok&&action==='top'){
+    await res.body?.cancel();
+    res=await fetch(url.replace('/top.json','/top/skip=0.json'),{signal});
+  }
   if(!res.ok || !res.body) throw Error('upstream');
   const chunks=[];
   let length=0;

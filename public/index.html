@@ -6,10 +6,11 @@
 <meta name="theme-color" content="#0c0e10">
 <title>KaiPlay • Rạp phim cá nhân</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Cpath fill='%23c3fa60' d='M5 3v34l31-17z'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://images.metahub.space">
 <link rel="preconnect" href="https://image.tmdb.org">
-<link rel="stylesheet" href="/REVISION.css">
+<style>INLINE_STYLE</style>
 <script id="seed" type="application/json">SEED_DATA</script>
-<script defer src="/REVISION.js"></script>
+
 </head>
 <body>
 <header>
@@ -22,7 +23,7 @@
 <form hidden id="finder" role="search"><input type="search" aria-label="Tìm phim" placeholder="Tìm phim, tên tiếng Việt hoặc mã IMDb…" maxlength="80" autocomplete="off"><button type="button" data-icon="close" aria-label="Đóng tìm kiếm"></button></form>
 <main>
 <section id="hero" aria-label="Phim nổi bật">
-<img class="back" alt="" fetchpriority="high" src="https://image.tmdb.org/t/p/w1280/xOMo8BRK7PfcJvTg5NSrYoIPOpt.jpg" srcset="https://image.tmdb.org/t/p/w780/xOMo8BRK7PfcJvTg5NSrYoIPOpt.jpg 780w, https://image.tmdb.org/t/p/w1280/xOMo8BRK7PfcJvTg5NSrYoIPOpt.jpg 1280w" sizes="100vw">
+<img class="back" alt="" fetchpriority="high" src="https://images.metahub.space/background/large/tt15239678/img">
 <div class="intro">
 <div class="eyebrow"><b></b> PHIM NỔI BẬT</div>
 <h1>Dune: Part Two</h1>
@@ -37,5 +38,6 @@
 <dialog><button id="close" class="round" data-icon="close" aria-label="Đóng"></button><div id="sheet"></div></dialog>
 <div id="toast" role="status" hidden></div>
 <noscript>Bật JavaScript để tìm kiếm và chọn nguồn phát.</noscript>
+<script>INLINE_APP</script>
 </body>
 </html>
