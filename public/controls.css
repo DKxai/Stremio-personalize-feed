@@ -1,0 +1,33 @@
+header,.desk{max-width:1190px;padding-inline:32px;margin:auto}header{justify-content:space-between;background:none}
+.desk{padding-block:25px 80px}
+h1{font-size:clamp(32px,4.2vw,52px);margin:12px 0}
+h2{font-size:21px;margin:0 0 12px}
+.intro2{font-size:16px;margin-bottom:28px}
+.layout{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(340px,1fr);gap:22px}
+section{background:#14171a;border:1px solid #282d30;border-radius:18px;padding:24px;margin-bottom:20px}
+.install{background:linear-gradient(145deg,#20291c,#14171a 66%);border-color:#364333}
+.install .eyebrow{margin-bottom:15px}
+p{color:#b3b9bc;font-size:14px;line-height:1.6;margin:8px 0 16px}
+p:empty{display:none}
+label{display:block;font-size:14px;color:#c7cccf}
+input,select{margin:7px 0 14px;color:white;font-size:16px;font-weight:500}
+.pair,.switches,#links{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 15px}
+.switches label{display:flex;gap:10px;align-items:center;padding:10px 0;font-size:15px;color:#f1f3f5;cursor:pointer}
+input[type=checkbox]{width:19px;height:19px;flex:none;accent-color:var(--green);margin:0}
+#presets{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:18px 0 22px}
+#presets button{flex-direction:column;gap:3px;background:#1d2124;border:1px solid #33383d;padding:14px 4px;font-size:15px}
+#presets .selected{background:#28341e;color:var(--green);border-color:#9eca61}
+#presets small{font-size:13px}
+button:disabled{opacity:.55;cursor:wait}
+#apply,#probe{width:100%}
+#links{margin-top:10px;gap:8px}#links>*{padding:9px 6px;font-size:14px}
+summary{cursor:pointer;padding-top:18px;font-weight:600}details,.main-switch{border-top:1px solid #303538;margin-top:18px}
+.main-switch{display:block;padding-top:8px}
+#custom>div,.trace{display:flex;align-items:center;gap:8px;padding:12px 0;border-bottom:1px solid #2d3135;overflow-wrap:anywhere;font-size:14px}
+#custom{margin-bottom:15px}
+#custom span,.trace span{margin-right:auto}
+#custom button{padding:7px 12px;min-height:36px;font-size:14px}
+.trace small{white-space:nowrap}.trace b{color:var(--green)}
+#result,#hint{color:var(--green);margin-top:12px}
+@media(max-width:820px){.layout{display:block}.desk,header{padding-inline:16px}section{padding:18px}.switches,.pair{gap:0 10px}.pair label{display:flex;flex-direction:column;justify-content:end}.switches label{font-size:14px}#presets{gap:6px}#presets button{font-size:14px}}
+@media(max-width:440px){.switches{grid-template-columns:1fr}#providers{grid-template-columns:1fr 1fr}.trace{flex-wrap:wrap}#providers label{font-size:13px}}

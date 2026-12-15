@@ -206,8 +206,9 @@ modal.onclick=e=>{if(e.target===modal&&e.clientY<modal.getBoundingClientRect().t
 const encode=encodeURIComponent;
 const endpoint=(s,resource,type,id)=>s.url.replace(/\/manifest\.json$/,'')+'/'+resource+'/'+encode(type)+'/'+encode(id)+'.json';
 const movieSources=()=>{
-  const list=sources.filter(s=>s.kind==='film');
-  return list;
+  const install=localStorage.kaiInstall;
+  if(install)return [{name:'KaiPlay',url:location.origin+install}];
+  return [...sources.filter(s=>s.kind==='film'),{name:'KaiPlay',url:location.origin+'/p/balanced/manifest.json'}];
 };
 function play(url,m,id){
   sheet.querySelector('video')?.remove();
@@ -234,13 +235,14 @@ function streams(m,id,providers,target){
     target.append(a);
   }
   target.append(el('h3','Nguồn phát'));
-  const results=el('div'),state=el('p',providers.length?'Đang tìm nguồn…':'Thêm manifest AIOStreams đã cấu hình Real-Debrid hoặc mở bằng ứng dụng Stremio.');
+  const results=el('div'),state=el('p',providers.length?'Đang tìm nguồn…':'Chọn nguồn trong phần cấu hình.');
   target.append(results,state,btn('Cài đặt nguồn',settings));
-  const seen=new Set();let left=providers.length,failed=0;
+  const seen=new Set();let left=providers.length,failed=0,peer=0;
   for(const s of providers){
-    json(endpoint(s,'stream',m.type,id),signal,9000).then(({streams})=>{
+    json(endpoint(s,'stream',m.type,id),signal,13000).then(({streams})=>{
       if(signal.aborted)return;
-      for(const t of (streams||[]).slice(0,35)){
+      for(const t of (streams||[]).slice(0,60)){
+        if(t.infoHash&&!t.url&&!t.externalUrl){peer++;continue}
         const url=t.url||t.externalUrl;
         if(!safe(url)||seen.has(url))continue;
         seen.add(url);
@@ -251,7 +253,11 @@ function streams(m,id,providers,target){
     }).catch(()=>failed++).finally(()=>{
       if(signal.aborted)return;
       left--;
-      state.textContent=(seen.size?seen.size+' liên kết. ':'')+(left?'Đang chờ '+left+' nguồn…':seen.size?'':failed?'Nguồn chậm hoặc chặn trình duyệt. Thử mở trong Stremio.':'Chưa có luồng HTTPS cho lựa chọn này.');
+      if(!left&&peer){
+        const path=localStorage.kaiInstall||'/p/balanced/manifest.json';
+        results.append(el('p',peer+' nguồn P2P chỉ mở được trong ứng dụng Stremio. Khi phát P2P, địa chỉ IP có thể hiển thị với các máy ngang hàng.'),link('Cài KaiPlay vào Stremio','stremio://'+location.host+path));
+      }
+      state.textContent=(seen.size?seen.size+' liên kết. ':'')+(left?'Đang chờ '+left+' nguồn…':seen.size||peer?'':failed?'Nguồn chậm hoặc chặn trình duyệt. Thử mở trong Stremio.':'Chưa có luồng HTTPS cho lựa chọn này.');
     });
   }
 }
@@ -359,51 +365,7 @@ async function sports(mode,signal){
     load().then(()=>state.textContent=seen.size?'':'Chưa có sự kiện.').catch(()=>state.textContent='Không tải được lịch từ nguồn này.');
   }
 }
-function settings(){
-  const signal=dialog('Cài đặt nguồn');
-  sheet.append(el('p','Dán manifest HTTPS đã cấu hình. Với Real-Debrid, dùng liên kết AIOStreams của bạn. Liên kết lưu trên trình duyệt đến khi bạn chọn đồng bộ. Chỉ thêm nguồn bạn tin cậy.'));
-  const kind=select('Loại nguồn',[['film','Phim • AIOStreams / Real-Debrid'],['live','Live • Sports Streams'],['replay','Replay • Formulio / thể thao']],null,()=>{});
-  const field=el('input');field.type='password';field.placeholder='https://…/manifest.json';field.ariaLabel='Địa chỉ manifest';field.autocomplete='off';
-  const state=el('p'),add=btn('Thêm nguồn',async()=>{
-    const url=field.value.trim().replace(/^stremio:/,'https:');
-    if(!safe(url)||!url.endsWith('/manifest.json')||new URL(url).username||new URL(url).password||url.length>8192){state.textContent='Kiểm tra lại liên kết HTTPS đến manifest.json.';return}
-    if(sources.some(s=>s.url===url&&s.kind===kind.value)||sources.length>=8){state.textContent='Nguồn đã có hoặc đã đủ 8 nguồn.';return}
-    add.disabled=true;state.textContent='Đang kiểm tra…';
-    try{
-      const man=await json(url,signal,8000);
-      if(signal.aborted)return;
-      if(!man.id||!man.name)throw Error();
-      sources.push({kind:kind.value,name:String(man.name).slice(0,70),url});
-      localStorage.kaiSources=JSON.stringify(sources);settings();
-    }catch{state.textContent='Không đọc được manifest. Kiểm tra liên kết và quyền truy cập từ trình duyệt.'}
-    finally{add.disabled=false}
-  },'primary');
-  sheet.append(kind,field,add,state);
-  for(const s of sources){
-    const row=el('div','','line');row.append(el('span',s.name+' · '+s.kind),btn('Gỡ',()=>{sources=sources.filter(t=>t!==s);localStorage.kaiSources=JSON.stringify(sources);settings()}));sheet.append(row);
-  }
-  const live=localStorage.kaiLive!=='off';
-  sheet.append(el('h3','Thể thao'),btn('StremVerse • '+(live?'Đang bật':'Đang tắt'),()=>{localStorage.kaiLive=live?'off':'on';settings()}));
-  sheet.append(el('h3','KaiPlay • Add-on tổng hợp'),el('p','Gộp phim, Live, Replay và phụ đề Việt / Anh. Chỉ cần nhập mã từ Files → data → setup.txt trong Botkeep khi đồng bộ nguồn riêng. Danh sách sẽ được gửi đến máy chủ của bạn và lưu mã hóa. Giữ kín URL cài đặt. Tạo lại sẽ vô hiệu URL cũ.'));
-  const pin=el('input');pin.type='password';pin.placeholder='Mã riêng của máy chủ';pin.ariaLabel=pin.placeholder;pin.autocomplete='off';
-  const result=el('p');
-  const sync=btn('Tạo liên kết riêng',async()=>{
-    if(!pin.value.trim()){result.textContent='Nhập mã trong data/setup.txt.';return}
-    if(localStorage.kaiInstall&&!confirm('Thay liên kết riêng đã tạo? Bạn cần cài lại add-on trên các thiết bị cũ.'))return;
-    sync.disabled=true;
-    try{
-      const r=await fetch('/api/setup',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pin:pin.value.trim(),sources,enabled:live})});
-      if(!r.ok){result.textContent=r.status===403?'Mã không đúng.':'Không thể lưu. Kiểm tra lại URL HTTPS của nguồn.';return}
-      localStorage.kaiInstall=(await r.json()).path;settings();
-    }catch{result.textContent='Không kết nối được máy chủ.'}
-    finally{sync.disabled=false}
-  });
-  sheet.append(pin,sync,result);
-  const url=location.origin+(localStorage.kaiInstall||'/manifest.json');
-  sheet.append(el('h3',localStorage.kaiInstall?'Liên kết riêng':'Cài bản công khai'),el('p',localStorage.kaiInstall?'Cài lại khi bạn thay đổi cấu hình đã đồng bộ.':'Có danh mục phim, StremVerse và phụ đề Việt / Anh. Không kèm nguồn cá nhân.'),link('Cài vào Stremio',url.replace(/^https?:/,'stremio:')));
-  const copy=btn('Sao chép URL',async()=>{try{await navigator.clipboard.writeText(url);copy.textContent='Đã sao chép'}catch{result.textContent='Trình duyệt không hỗ trợ sao chép. Dùng nút cài đặt.'}});
-  sheet.append(copy,el('h3','Thư viện cá nhân'),el('p','Hồ sơ gắn với trình duyệt này. Xóa dữ liệu trình duyệt sẽ làm mất quyền truy cập hồ sơ.'),btn('Xóa lịch sử và phim đã lưu',()=>{if(confirm('Xóa toàn bộ thư viện và lịch sử của hồ sơ hiện tại?')){update('clear');modal.close()}}));
-}
+function settings(){ location.assign('/configure') }
 $('#config').onclick=settings;
 modal.addEventListener('close',()=>{if(page==='sports')render(section)});
 render();refreshSave();

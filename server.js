@@ -1,3 +1,4 @@
+import {pack,builtins,defaults} from './engine.js';
 import {addon} from './addon.js';
 import {dirname,join} from 'node:path';
 import {createServer} from 'node:http';
@@ -8,21 +9,22 @@ import {route,cache,media,imdb} from './catalog.js';
 import {picks} from './picks.js';
 import {pathToFileURL} from 'node:url';
 
-const version='kaiplay-1.0.1';
+const version='kaiplay-2.0.0';
 const read=p=>readFileSync(new URL('./public/'+p,import.meta.url),'utf8');
-function assets(){
-  const css=read('style.css'),js=read('app.js');
+function assets(controls=false){
+  const css=read('style.css')+(controls?read('controls.css'):''),js=controls?read('controls.js'):read('app.js');
   const hash=s=>Buffer.from(digest(s),'hex').toString('base64');
-  const raw=Buffer.from(read('index.html').replace('INLINE_STYLE',()=>css)
-    .replace('SEED_DATA',()=>JSON.stringify(picks)).replace('INLINE_APP',()=>js));
+  const raw=Buffer.from(read(controls?'controls.html':'index.html').replace('INLINE_STYLE',()=>css)
+    .replace('SEED_DATA',()=>JSON.stringify(controls?{builtins:builtins.map(b=>b[0]),defaults}:picks)).replace('INLINE_APP',()=>js));
   return {raw,cssHash:hash(css),jsHash:hash(js),etag:'"'+digest(raw).slice(0,20)+'"',gzip:gzipSync(raw),
     br:brotliCompressSync(raw,{params:{[constants.BROTLI_PARAM_QUALITY]:4}})};
 }
 export function createHub(file='data/hub.sqlite',load){
-  const store=storage(file),get=cache(store,load),asset=assets();
+  const store=storage(file),get=cache(store,load),home=assets(),controls=assets(true);
   const combined=addon(store,get,picks,file===':memory:'?null:join(dirname(file),'setup.txt'));
   let windowStart=Date.now(),writes=0,reads=0;
   const server=createServer(async(req,res)=>{
+    const asset=req.url.split('?')[0]==='/configure'?controls:home;
     res.setHeader('X-Content-Type-Options','nosniff');
     res.setHeader('Referrer-Policy','no-referrer');
     res.setHeader('Cache-Control','no-store');
@@ -42,7 +44,7 @@ export function createHub(file='data/hub.sqlite',load){
       if(req.url.length>1024)return send(414,{error:'length'});
       const {pathname:path,searchParams}=new URL(req.url,'http://localhost');
       if(Date.now()-windowStart>60000){windowStart=Date.now();writes=reads=0}
-      if(path==='/api/setup'){
+      if(['/api/setup','/api/mix','/api/preset'].includes(path)){
         if(req.method!=='POST'||!req.headers['content-type']?.startsWith('application/json'))return send(405,{});
         if(++writes>120)return send(429,{});
         let buf='';
@@ -50,9 +52,18 @@ export function createHub(file='data/hub.sqlite',load){
           buf+=chunk;
           if(buf.length>80000)return send(413,{});
         }
-        const {pin,sources,enabled}=JSON.parse(buf);
+        const {pin,sources,enabled,cfg,rd,existing,profile,type,id}=JSON.parse(buf);
+        if(path==='/api/mix'){
+          if(typeof profile!=='string'||!/^([a-f0-9]{64}|p:[a-z0-9-]{1,65})$/.test(profile)||typeof id!=='string')return send(400,{});
+          const out=await combined.mix(profile,type,id);
+          return out?send(200,out):send(404,{});
+        }
+        if(path==='/api/preset'){
+          try{return send(200,{path:'/p/'+pack(cfg)+'/manifest.json'})}
+          catch{return send(400,{})}
+        }
         try{
-          const token=combined.setup(pin,sources,enabled===true);
+          const token=combined.setup(pin,sources,enabled===true,cfg,rd,existing);
           return token?send(200,{path:'/a/'+token+'/manifest.json'}):send(403,{});
         }catch{return send(400,{})}
       }
@@ -91,12 +102,12 @@ export function createHub(file='data/hub.sqlite',load){
         return res.end(asset[enc]);
       }
       if(path==='/health')return send(200,{status:'ok',build:version,db:store.db.prepare('PRAGMA user_version').get().user_version,uptime:Math.floor(process.uptime()),rssMB:Math.round(process.memoryUsage.rss()/1048576)});
-      const target=path.match(/^(?:\/a\/([a-f0-9]{64}))?(\/(?:manifest\.json|(?:catalog|stream|subtitles|meta)\/.+\.json))$/);
+      const target=path.match(/^(?:\/a\/([a-f0-9]{64})|\/p\/([a-z0-9-]{1,65}))?(\/(?:manifest\.json|(?:catalog|stream|subtitles|meta)\/.+\.json))$/);
       if(target){
         if(++reads>600)return send(429,{});
         res.setHeader('Access-Control-Allow-Origin','*');
         let data;
-        try{data=await combined.handle(target[2],target[1])}
+        try{data=await combined.handle(target[3],target[2]?'p:'+target[2]:target[1])}
         catch{return send(502,{error:'provider'})}
         return data?send(200,data):send(404,{});
       }

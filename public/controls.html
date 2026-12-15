@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>KaiPlay • Điều khiển add-on</title>
+<style>INLINE_STYLE</style>
+<script id="seed" type="application/json">SEED_DATA</script>
+</head>
+<body>
+<header><a class="brand" href="/"><svg width="33" height="33" viewBox="0 0 36 36" aria-hidden="true"><path fill="currentColor" d="M3 3h7v11L23 3h10L16 18l17 15H23L10 22v11H3zM23 12l11 6-11 6z"/></svg>KaiPlay</a><a href="/" class="muted">← Về trang chủ</a></header>
+<main class="desk">
+<div class="eyebrow"><b></b> STREMIO ADD-ON &nbsp; / &nbsp; 2.0</div>
+<h1>Điều khiển nguồn phát</h1>
+<p class="intro2">Chọn nguồn, đặt giới hạn rồi thử bằng một phim. Cài một liên kết duy nhất vào Stremio.</p>
+<div class="layout">
+<div>
+<section>
+<h2>Chế độ tìm nguồn</h2>
+<div id="presets">
+<button data-mode="fast">Nhanh<small>2,5 giây</small></button>
+<button data-mode="balanced">Cân bằng<small>4,5 giây</small></button>
+<button data-mode="full">Tìm rộng<small>8 giây</small></button>
+</div>
+<div class="pair">
+<label>Chờ tối đa (ms)<input id="timeout" type="number" inputmode="numeric" min="1000" max="9000" step="100"></label>
+<label>Chờ thêm khi có HTTPS (ms)<input id="grace" type="number" inputmode="numeric" min="0" max="9000" step="50"></label>
+<label>Truy vấn đồng thời<select id="parallel"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select></label>
+<label>Số kết quả tối đa<input id="limit" type="number" min="1" max="60"></label>
+</div>
+<label>Độ phân giải ưu tiên<select id="quality"><option value="0">Cao nhất</option><option value="2160">4K</option><option value="1080">1080p</option><option value="720">720p</option></select></label>
+<div class="switches"><label><input type="checkbox" id="vi">Ưu tiên tiếng Việt</label><label><input id="clean" type="checkbox">Ẩn bản quay rạp</label></div>
+</section>
+<section>
+<h2>Nguồn tích hợp</h2>
+<div class="switches"><label><input type="checkbox" id="live">StremVerse • Live & Replay</label><label><input type="checkbox" id="subs">OpenSubtitles • Việt và Anh</label></div>
+<div class="switches main-switch"><label><input type="checkbox" id="p2p">Cho phép kết quả P2P</label></div>
+<p>P2P cần ứng dụng tương thích và có thể lộ IP khi phát. Tắt để chỉ tìm trong nguồn HTTPS riêng. Chỉ dùng nội dung bạn có quyền truy cập.</p>
+<div id="providers" class="switches"></div>
+</section>
+<section>
+<h2>Nguồn riêng</h2>
+<p>Dán trực tiếp manifest của Yukistreams, Sports Streams, Formulio hoặc add-on khác. Các nguồn phim riêng được gọi trước.</p>
+<div id="custom"></div>
+<div class="pair"><label>Tác vụ<select id="kind"><option value="film">Phim & anime</option><option value="live">Trực tiếp</option><option value="replay">Xem lại</option><option value="subs">Phụ đề Việt / Anh</option></select></label><label>Thời gian chờ phim<select id="cutoff"><option value="0">Theo chế độ</option><option value="1500">1,5 giây</option><option value="2500">2,5 giây</option><option value="4000">4 giây</option><option value="6000">6 giây</option><option value="9000">9 giây</option></select></label></div>
+<label>URL manifest<input type="password" id="source" placeholder="https://…/manifest.json" autocomplete="off"></label>
+<button id="add">+ Thêm nguồn</button><p id="hint" role="status"></p>
+<details id="rdArea"><summary>Thư viện Real-Debrid</summary>
+<p>Chỉ đọc 100 liên kết tải gần nhất, đối chiếu tên, năm và tập. Không thêm torrent, không tự chuyển nguồn P2P thành link RD.</p>
+<label>Khóa API Real-Debrid<input type="password" id="rd" autocomplete="off" placeholder="Để trống nếu không dùng"></label>
+<div class="switches"><label><input type="checkbox" id="forget">Gỡ khóa đã lưu</label></div>
+</details>
+</section>
+</div>
+<aside>
+<section class="install">
+<div class="eyebrow">KAIPLAY &nbsp; / &nbsp; 01</div>
+<h2 id="summary">Cài vào Stremio</h2>
+<p id="changes" role="status"></p>
+<div id="secure">
+<label>Mã từ Botkeep · Files → data → setup.txt<input type="password" id="pin" autocomplete="off" placeholder="Chỉ cần khi lưu nguồn riêng"></label>
+<p>URL nguồn được lưu trong trình duyệt khi áp dụng. Cấu hình riêng được mã hóa trên máy chủ. Giữ kín liên kết cài đặt.</p>
+</div>
+<button id="apply" class="primary">Áp dụng cấu hình</button>
+<div id="links"><a class="btn" id="install">Cài vào Stremio ↗</a><button id="copy">Sao chép URL</button></div>
+<p id="result" role="status"></p>
+</section>
+<section>
+<h2>Kiểm tra tốc độ</h2>
+<p>Thử cấu hình đã áp dụng. Chỉ tìm danh sách nguồn, không phát video.</p>
+<label>Mã IMDb hoặc mã tập<input id="sample" value="tt1254207" placeholder="tt10919420:1:1"></label>
+<select id="sampleType" aria-label="Loại nội dung"><option value="movie">Phim lẻ</option><option value="series">Phim bộ</option></select>
+<button id="probe">Kiểm tra nguồn</button>
+<div id="stats" aria-live="polite"></div>
+</section>
+<section><h2>Thư viện trên web</h2><p>Lịch sử và phim đã lưu thuộc hồ sơ của trình duyệt này.</p><button id="clear">Xóa thư viện</button><p id="cleared"></p></section>
+</aside>
+</div>
+</main>
+<script>INLINE_APP</script>
+</body></html>

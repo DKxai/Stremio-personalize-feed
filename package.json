@@ -1,8 +1,8 @@
 {
   "name":"kaiplay-hub",
-  "version":"1.0.0",
+  "version":"2.0.0",
   "private":true,
   "type":"module",
   "engines":{"node":">=24"},
-  "scripts":{"start":"node --max-old-space-size=96 server.js","test":"node --test","build":"node --check server.js && node --check public/app.js"}
+  "scripts":{"start":"node --max-old-space-size=96 server.js","test":"node --test","build":"node --check server.js && node --check public/app.js && node --check public/controls.js && node --check engine.js"}
 }
